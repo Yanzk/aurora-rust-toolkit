@@ -1,1 +1,1 @@
-pub mod decimal_arith;
+pub mod double_arith;
