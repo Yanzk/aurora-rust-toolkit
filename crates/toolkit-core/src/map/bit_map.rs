@@ -280,4 +280,58 @@ impl BitMap {
         }
         Ok(None)
     }
+
+    // 打印二进制
+    pub fn print_binary(&self) -> Result<String, BitMapError> {
+        self.print_binary_range(0, self.length - 1)
+    }
+
+    /// 打印指定范围的二进制
+    pub fn print_binary_range(
+        &self,
+        start_index: usize,
+        end_index: usize,
+    ) -> Result<String, BitMapError> {
+        if end_index >= self.length {
+            return Err(BitMapError::OutOfBounds(
+                "End index out of bounds".to_string(),
+            ));
+        }
+
+        if start_index > end_index {
+            return Err(BitMapError::OutOfBounds(
+                "Start index out of end index".to_string(),
+            ));
+        }
+
+        let (start_row_index, _) = Self::get_row_bit(start_index);
+        let (end_row_index, end_bit_index) = Self::get_row_bit(end_index);
+
+        let mut output = format!("{:<6} | {:^64} | {:^29}", "row", "binary", "index");
+        for row_index in start_row_index..=end_row_index {
+            let bits;
+            let high_index;
+            if row_index == end_row_index {
+                bits = format!("{:064b}", self.data[row_index])
+                    [Self::BITS_PER_ROW - end_bit_index - 1..Self::BITS_PER_ROW]
+                    .to_string();
+                high_index = end_index;
+            } else {
+                bits = format!("{:064b}", self.data[row_index]);
+                high_index = Self::BITS_PER_ROW * (row_index + 1) - 1;
+            };
+
+            let row = format!(
+                "{:<6} | {:>64} | {:>12} --- {:<12}",
+                row_index,
+                bits,
+                high_index,
+                Self::BITS_PER_ROW * row_index
+            );
+            output.push_str("\n");
+            output.push_str(&row);
+        }
+
+        Ok(output)
+    }
 }
