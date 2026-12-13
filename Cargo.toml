@@ -1,0 +1,19 @@
+[package]
+name = "aurora-toolkit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aurora-toolkit-core.workspace = true
+
+[workspace]
+members = [
+    "crates/toolkit-core"
+]
+
+[workspace.dependencies]
+# 统一依赖版本管理（推荐）
+rust_decimal = { version = "1", features = ["maths"] }
+
+# 子工程
+aurora-toolkit-core = {path = "crates/toolkit-core"}

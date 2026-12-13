@@ -1,0 +1,9 @@
+[package]
+name = "aurora-toolkit-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# 继承 workspace 的统一版本
+rust_decimal.workspace = true
+#toolkit-io.workspace = true  # 依赖同 workspace 的其他 crate
