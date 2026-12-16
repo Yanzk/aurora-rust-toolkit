@@ -1,2 +1,55 @@
+//! # aurora-toolkit-core
+//!
+//! Aurora Toolkit 的核心工具库，提供常用数据结构与数值精度运算工具。
+//!
+//! ## 模块
+//!
+//! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
+//! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
+//!   [`double_arith`](number::double_arith)。
+//!
+//! ## 安装
+//!
+//! ```toml
+//! [dependencies]
+//! aurora-toolkit-core = "0.1"
+//! ```
+//!
+//! ## 快速开始
+//!
+//! ### 二进制位图
+//!
+//! ```
+//! use aurora_toolkit_core::map::bit_map::BitMap;
+//!
+//! let mut bm = BitMap::try_new(64).unwrap();
+//! bm.set(5).unwrap();
+//! assert!(bm.get(5).unwrap());
+//! assert_eq!(bm.next_set_bit(0).unwrap(), Some(5));
+//! assert_eq!(bm.cardinality(), 1);
+//! ```
+//!
+//! ### 高精度 `f64` 运算
+//!
+//! ```
+//! use aurora_toolkit_core::number::double_arith::{add, div, round};
+//!
+//! assert_eq!(add(0.1, 0.2), Some(0.3));
+//! assert_eq!(div(1.0, 3.0), Some(0.3333333333));
+//! assert_eq!(round(1.005, 2), Some(1.01));
+//! ```
+//!
+//! ## 精度与边界
+//!
+//! `double_arith` 内部使用 [`rust_decimal::Decimal`]，最多支持约 28~29 位有效数字。
+//! 除 [`power_f64`](number::double_arith::power_f64) 外，所有运算函数在入参为
+//! `NaN` / `±∞`、超出 `Decimal` 范围、除数为 0 或结果溢出时返回 `None`。
+//!
+//! ## 许可证
+//!
+//! MIT
+
+#![warn(missing_docs)]
+
 pub mod map;
 pub mod number;

@@ -1,5 +1,36 @@
+//! 定长二进制位图 [`BitMap`]。
+//!
+//! 位图按 64 位一行（`u64`）存储，适合需要密集表示布尔状态、并支持快速位查找的场景。
+//!
+//! # 特性
+//!
+//! - 固定长度：创建时指定总位数，索引范围为 `0..len`；
+//! - 按位读写：[`BitMap::set`]、[`BitMap::clear`]、[`BitMap::get`]、[`BitMap::flip`]；
+//! - 批量操作：[`BitMap::set_all`]、[`BitMap::clear_all`]；
+//! - 统计与判定：[`BitMap::cardinality`] 统计置位数量，[`BitMap::is_all_clear`] 判断是否全为 0；
+//! - 位查找：[`BitMap::next_set_bit`]、[`BitMap::next_clear_bit`] 向后查找，
+//!   [`BitMap::previous_set_bit`]、[`BitMap::previous_clear_bit`] 向前查找；
+//! - 调试打印：[`BitMap::print_binary`]、[`BitMap::print_binary_range`]。
+//!
+//! # 示例
+//!
+//! ```
+//! use aurora_toolkit_core::map::bit_map::BitMap;
+//!
+//! let mut bm = BitMap::try_new(70).unwrap();
+//! bm.set(5).unwrap();
+//! bm.set(69).unwrap();
+//!
+//! assert!(bm.get(5).unwrap());
+//! assert_eq!(bm.cardinality(), 2);
+//! assert_eq!(bm.next_set_bit(0).unwrap(), Some(5));
+//! assert_eq!(bm.next_set_bit(6).unwrap(), Some(69));
+//! assert_eq!(bm.previous_set_bit(70).unwrap(), Some(69));
+//! ```
+
 use std::fmt;
 
+/// 位图操作可能返回的错误类型。
 #[derive(Debug)]
 pub enum BitMapError {
     /// 参数错误，携带具体描述
@@ -20,6 +51,9 @@ impl fmt::Display for BitMapError {
     }
 }
 
+/// 定长二进制位图，按 64 位一行存储。
+///
+/// 通过 [`BitMap::try_new`] 创建，长度在创建后不可变。
 #[derive(Debug, Clone)]
 pub struct BitMap {
     data: Vec<u64>,
@@ -105,6 +139,7 @@ impl BitMap {
         Ok(())
     }
 
+    /// 将全部有效位设置为 1；超出总长度的尾部高位保持为 0。
     pub fn set_all(&mut self) {
         self.data.fill(Self::FULL_ROW);
         let last_len = self.length % Self::BITS_PER_ROW;
@@ -281,7 +316,7 @@ impl BitMap {
         Ok(None)
     }
 
-    // 打印二进制
+    /// 以 `row | binary | index` 表格形式打印整个位图的二进制内容。
     pub fn print_binary(&self) -> Result<String, BitMapError> {
         self.print_binary_range(0, self.length - 1)
     }
