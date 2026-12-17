@@ -2,12 +2,12 @@
 name = "aurora-toolkit-core"
 version = "0.1.1"
 edition = "2024"
-description = "Aurora Toolkit 核心工具库：定长二进制位图 BitMap 与基于 rust_decimal 的高精度 f64 运算"
+description = "Aurora Toolkit 核心工具库：位图、高精度 f64 运算，以及农历、二十四节气与干支日历工具"
 license = "MIT"
 repository = "https://cnb.cool/yanzhongkun/rust-toolkit"
 readme = "README.md"
-keywords = ["bitmap", "decimal", "precision", "toolkit"]
-categories = ["data-structures", "mathematics"]
+keywords = ["bitmap", "decimal", "precision", "calendar", "toolkit"]
+categories = ["data-structures", "mathematics", "date-and-time"]
 
 [dependencies]
 # 继承 workspace 的统一版本
