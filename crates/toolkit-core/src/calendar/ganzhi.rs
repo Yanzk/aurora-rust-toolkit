@@ -1,0 +1,813 @@
+//! 天干地支与时辰工具。
+//!
+//! 提供：
+//!
+//! - 天干 [`HeavenlyStem`] 与地支 [`EarthlyBranch`] 的索引、中文名称和拼音转换；
+//! - 六十甲子组合 [`GanZhi`]；
+//! - 干支纪年 [`year_ganzhi`]、干支纪月 [`month_ganzhi`] 与干支纪日 [`day_ganzhi`]；
+//! - 时辰 [`hour_zhi`]、刻 [`Quarter`]、分钟到刻的换算 [`minute_quarter`] 与时刻
+//!   [`Moment`]。
+//!
+//! 干支纪月以节气月为分界，并与 1900–3000 年的节气数据保持一致；干支纪年接收的是
+//! 年份数字，不会自动处理立春或春节交界。
+
+use crate::calendar::date::Date;
+use crate::calendar::solar_term;
+
+/// 天干：甲、乙、丙、丁、戊、己、庚、辛、壬、癸。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeavenlyStem {
+    /// 甲
+    Jia,
+    /// 乙
+    Yi,
+    /// 丙
+    Bing,
+    /// 丁
+    Ding,
+    /// 戊
+    Wu,
+    /// 己
+    Ji,
+    /// 庚
+    Geng,
+    /// 辛
+    Xin,
+    /// 壬
+    Ren,
+    /// 癸
+    Gui,
+}
+
+impl HeavenlyStem {
+    /// 按索引循环取天干。
+    ///
+    /// `0` 对应甲，`1` 对应乙，……，`9` 对应癸；负数或越界索引按模 10 取余。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::ganzhi::HeavenlyStem;
+    ///
+    /// assert_eq!(HeavenlyStem::from_index(0).as_chinese(), "甲");
+    /// assert_eq!(HeavenlyStem::from_index(-1).as_chinese(), "癸");
+    /// assert_eq!(HeavenlyStem::from_index(10), HeavenlyStem::Jia);
+    /// ```
+    pub fn from_index(index: i32) -> Self {
+        match index.rem_euclid(10) {
+            0 => Self::Jia,
+            1 => Self::Yi,
+            2 => Self::Bing,
+            3 => Self::Ding,
+            4 => Self::Wu,
+            5 => Self::Ji,
+            6 => Self::Geng,
+            7 => Self::Xin,
+            8 => Self::Ren,
+            _ => Self::Gui,
+        }
+    }
+
+    /// 返回中文名称，如 `"甲"`。
+    pub fn as_chinese(&self) -> &'static str {
+        match self {
+            Self::Jia => "甲",
+            Self::Yi => "乙",
+            Self::Bing => "丙",
+            Self::Ding => "丁",
+            Self::Wu => "戊",
+            Self::Ji => "己",
+            Self::Geng => "庚",
+            Self::Xin => "辛",
+            Self::Ren => "壬",
+            Self::Gui => "癸",
+        }
+    }
+
+    /// 返回拼音，如 `"jia"`。
+    pub fn as_pinyin(&self) -> &'static str {
+        match self {
+            Self::Jia => "jia",
+            Self::Yi => "yi",
+            Self::Bing => "bing",
+            Self::Ding => "ding",
+            Self::Wu => "wu",
+            Self::Ji => "ji",
+            Self::Geng => "geng",
+            Self::Xin => "xin",
+            Self::Ren => "ren",
+            Self::Gui => "gui",
+        }
+    }
+}
+
+/// 地支：子、丑、寅、卯、辰、巳、午、未、申、酉、戌、亥。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EarthlyBranch {
+    /// 子
+    Zi,
+    /// 丑
+    Chou,
+    /// 寅
+    Yin,
+    /// 卯
+    Mao,
+    /// 辰
+    Chen,
+    /// 巳
+    Si,
+    /// 午
+    Wu,
+    /// 未
+    Wei,
+    /// 申
+    Shen,
+    /// 酉
+    You,
+    /// 戌
+    Xu,
+    /// 亥
+    Hai,
+}
+
+impl EarthlyBranch {
+    /// 按索引循环取地支。
+    ///
+    /// `0` 对应子，`1` 对应丑，……，`11` 对应亥；负数或越界索引按模 12 取余。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::ganzhi::EarthlyBranch;
+    ///
+    /// assert_eq!(EarthlyBranch::from_index(0).as_chinese(), "子");
+    /// assert_eq!(EarthlyBranch::from_index(-1).as_chinese(), "亥");
+    /// assert_eq!(EarthlyBranch::from_index(12), EarthlyBranch::Zi);
+    /// ```
+    pub fn from_index(index: i32) -> Self {
+        match index.rem_euclid(12) {
+            0 => Self::Zi,
+            1 => Self::Chou,
+            2 => Self::Yin,
+            3 => Self::Mao,
+            4 => Self::Chen,
+            5 => Self::Si,
+            6 => Self::Wu,
+            7 => Self::Wei,
+            8 => Self::Shen,
+            9 => Self::You,
+            10 => Self::Xu,
+            _ => Self::Hai,
+        }
+    }
+
+    /// 返回中文名称，如 `"子"`。
+    pub fn as_chinese(&self) -> &'static str {
+        match self {
+            Self::Zi => "子",
+            Self::Chou => "丑",
+            Self::Yin => "寅",
+            Self::Mao => "卯",
+            Self::Chen => "辰",
+            Self::Si => "巳",
+            Self::Wu => "午",
+            Self::Wei => "未",
+            Self::Shen => "申",
+            Self::You => "酉",
+            Self::Xu => "戌",
+            Self::Hai => "亥",
+        }
+    }
+
+    /// 返回拼音，如 `"zi"`。
+    pub fn as_pinyin(&self) -> &'static str {
+        match self {
+            Self::Zi => "zi",
+            Self::Chou => "chou",
+            Self::Yin => "yin",
+            Self::Mao => "mao",
+            Self::Chen => "chen",
+            Self::Si => "si",
+            Self::Wu => "wu",
+            Self::Wei => "wei",
+            Self::Shen => "shen",
+            Self::You => "you",
+            Self::Xu => "xu",
+            Self::Hai => "hai",
+        }
+    }
+}
+
+/// 干支组合（六十甲子）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GanZhi {
+    /// 天干
+    pub stem: HeavenlyStem,
+    /// 地支
+    pub branch: EarthlyBranch,
+}
+
+impl GanZhi {
+    /// 使用指定的天干和地支构造干支组合。
+    ///
+    /// 注意：本方法不校验两者能否组成六十甲子中的合法组合。例如
+    /// [`HeavenlyStem::Jia`] 与 [`EarthlyBranch::Chou`] 可以构造成功，但不在六十甲子中。
+    /// 通过 [`year_ganzhi`]、[`month_ganzhi`]、[`day_ganzhi`] 获取的组合一定合法。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, GanZhi, HeavenlyStem};
+    ///
+    /// let gz = GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Zi);
+    /// assert_eq!(gz.as_chinese(), "甲子");
+    /// assert_eq!(gz.as_pinyin(), "jiazi");
+    /// ```
+    pub fn new(stem: HeavenlyStem, branch: EarthlyBranch) -> Self {
+        Self { stem, branch }
+    }
+
+    /// 返回中文干支，如 `"甲子"`。
+    pub fn as_chinese(&self) -> String {
+        format!("{}{}", self.stem.as_chinese(), self.branch.as_chinese())
+    }
+
+    /// 返回拼音干支，如 `"jiazi"`。
+    pub fn as_pinyin(&self) -> String {
+        format!("{}{}", self.stem.as_pinyin(), self.branch.as_pinyin())
+    }
+}
+
+/// 时辰内的刻。
+///
+/// 现代口径下 1 刻 = 15 分钟，1 个时辰（2 小时）= 8 刻。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quarter {
+    /// 一刻
+    Q1,
+    /// 二刻
+    Q2,
+    /// 三刻
+    Q3,
+    /// 四刻
+    Q4,
+    /// 五刻
+    Q5,
+    /// 六刻
+    Q6,
+    /// 七刻
+    Q7,
+    /// 八刻
+    Q8,
+}
+
+impl Quarter {
+    /// 按索引循环取刻。
+    ///
+    /// `0` 对应一刻，`1` 对应二刻，……，`7` 对应八刻；负数和越界索引按模 8 取余。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::ganzhi::Quarter;
+    ///
+    /// assert_eq!(Quarter::from_index(0), Quarter::Q1);
+    /// assert_eq!(Quarter::from_index(7), Quarter::Q8);
+    /// assert_eq!(Quarter::from_index(8), Quarter::Q1);
+    /// ```
+    pub fn from_index(index: i32) -> Self {
+        match index.rem_euclid(8) {
+            0 => Self::Q1,
+            1 => Self::Q2,
+            2 => Self::Q3,
+            3 => Self::Q4,
+            4 => Self::Q5,
+            5 => Self::Q6,
+            6 => Self::Q7,
+            _ => Self::Q8,
+        }
+    }
+
+    /// 返回中文名称，如 `"一刻"`。
+    pub fn as_chinese(&self) -> &'static str {
+        match self {
+            Self::Q1 => "一刻",
+            Self::Q2 => "二刻",
+            Self::Q3 => "三刻",
+            Self::Q4 => "四刻",
+            Self::Q5 => "五刻",
+            Self::Q6 => "六刻",
+            Self::Q7 => "七刻",
+            Self::Q8 => "八刻",
+        }
+    }
+
+    /// 返回拼音，如 `"yike"`。
+    pub fn as_pinyin(&self) -> &'static str {
+        match self {
+            Self::Q1 => "yike",
+            Self::Q2 => "erke",
+            Self::Q3 => "sanke",
+            Self::Q4 => "sike",
+            Self::Q5 => "wuke",
+            Self::Q6 => "liuke",
+            Self::Q7 => "qike",
+            Self::Q8 => "bake",
+        }
+    }
+}
+
+/// 时辰与刻组成的时刻。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moment {
+    /// 时辰地支
+    pub earthly_branch: EarthlyBranch,
+    /// 时辰内的刻
+    pub quarter: Quarter,
+}
+
+impl Moment {
+    /// 使用时辰地支和刻构造时刻。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, Moment, Quarter};
+    ///
+    /// let moment = Moment::new(EarthlyBranch::Zi, Quarter::Q3);
+    /// assert_eq!(moment.as_chinese(), "子时三刻");
+    /// assert_eq!(moment.as_pinyin(), "zishi sanke");
+    /// ```
+    pub fn new(earthly_branch: EarthlyBranch, quarter: Quarter) -> Self {
+        Self {
+            earthly_branch,
+            quarter,
+        }
+    }
+
+    /// 返回中文时刻，如 `"子时三刻"`。
+    pub fn as_chinese(&self) -> String {
+        format!(
+            "{}时{}",
+            self.earthly_branch.as_chinese(),
+            self.quarter.as_chinese()
+        )
+    }
+
+    /// 返回拼音时刻，如 `"zishi sanke"`。
+    pub fn as_pinyin(&self) -> String {
+        format!(
+            "{}shi {}",
+            self.earthly_branch.as_pinyin(),
+            self.quarter.as_pinyin()
+        )
+    }
+}
+
+/// 根据六十甲子索引构造干支组合。
+fn ganzhi(index: i64) -> GanZhi {
+    let index = index.rem_euclid(60) as i32;
+    GanZhi::new(
+        HeavenlyStem::from_index(index),
+        EarthlyBranch::from_index(index),
+    )
+}
+
+/// 根据年份计算干支纪年。
+///
+/// 参数 `year` 为干支年对应的农历年份编号（例如农历 2024 年为甲辰年），
+/// 支持任意 `i32` 年份，结果以 60 年为一个周期。本函数只根据年份数字计算，
+/// 不处理立春或春节的日期边界；如果要根据具体公历日期判断干支年，需要先确定
+/// 该日期所属的干支年份后再调用本函数。
+///
+/// 基准：1900 年为庚子年，对应六十甲子索引 36，因此索引等价于
+/// `(year - 1900 + 36) mod 60 = (year + 56) mod 60`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::year_ganzhi;
+///
+/// assert_eq!(year_ganzhi(1900).as_chinese(), "庚子");
+/// assert_eq!(year_ganzhi(1984).as_chinese(), "甲子");
+/// assert_eq!(year_ganzhi(2024).as_chinese(), "甲辰");
+/// assert_eq!(year_ganzhi(2024), year_ganzhi(2024 + 60));
+/// ```
+pub fn year_ganzhi(year: i32) -> GanZhi {
+    // 1900 年为庚子年，对应六十甲子索引 36：
+    // (year - 1900 + 36) mod 60 = (year + 56) mod 60
+    let index = i64::from(year) + 56;
+    ganzhi(index)
+}
+
+/// 根据公历日期计算干支月。
+///
+/// 干支纪月以节气为界，每个月从当月的第一个节气（节）开始：立春至惊蛰为寅月，
+/// 惊蛰至清明为卯月，……，大雪至小寒为子月，小寒至立春为丑月。月天干依据年干
+/// 按五虎遁推算，因此能够正确处理立春与农历春节不在同一天的年份。
+///
+/// - `year`：公历年份，支持 1900–3000；
+/// - `month`：公历月份，取值 1–12；
+/// - `day`：公历日期，需为当月合法日期。
+///
+/// 年份越界或日期非法时返回 `None`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::month_ganzhi;
+///
+/// // 2003-12-07 大雪，为甲子月
+/// let gz = month_ganzhi(2003, 12, 7).unwrap();
+/// assert_eq!(gz.as_chinese(), "甲子");
+/// // 2024-02-04 立春当天起为丙寅月
+/// let gz = month_ganzhi(2024, 2, 4).unwrap();
+/// assert_eq!(gz.as_chinese(), "丙寅");
+/// assert_eq!(month_ganzhi(2024, 2, 30), None);
+/// ```
+pub fn month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+    let term_month = solar_term::get_term_month(year, month, day)?;
+
+    // 立春之前仍属于上一干支年：公历 1 月以及立春前的 2 月需要把年份减 1。
+    // 注意不能只根据 term_month <= 2 判断，因为 12 月的子月同样返回 1，
+    // 但它仍属于当年的干支年。
+    let solar_year = if month <= 2 && term_month <= 2 {
+        i64::from(year) - 1
+    } else {
+        i64::from(year)
+    };
+
+    // term_month 的取值：子月=1、丑月=2、寅月=3，……，亥月=12。
+    // 转为地支索引（子=0……亥=11），再以寅月为偏移 0 按五虎遁计算月干。
+    let branch_index = i64::from(term_month) - 1;
+    let branch_offset = (branch_index - 2).rem_euclid(12);
+    let year_stem = (solar_year - 4).rem_euclid(10);
+    let month_stem = (year_stem * 2 + 2 + branch_offset).rem_euclid(10);
+    Some(GanZhi::new(
+        HeavenlyStem::from_index(month_stem as i32),
+        EarthlyBranch::from_index(branch_index as i32),
+    ))
+}
+
+/// 根据公历日期计算日干支。
+///
+/// 六十天为一个周期，以公元 1 年 1 月 1 日为基准计算。
+///
+/// - `year`：公历年份，支持任意 `i32` 年份；
+/// - `month`：公历月份，取值 1–12；
+/// - `day`：公历日期，需为当月合法日期。
+///
+/// 日期非法时返回 `None`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::day_ganzhi;
+///
+/// assert_eq!(day_ganzhi(2000, 1, 1).unwrap().as_chinese(), "戊午");
+/// assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+/// assert_eq!(day_ganzhi(2024, 2, 30), None);
+/// ```
+pub fn day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+    if !super::civil::is_valid_solar(year, month, day) {
+        return None;
+    }
+    let base_date = Date {
+        year: 1,
+        month: 1,
+        day: 1,
+    };
+    let date = Date { year, month, day };
+    let index = base_date.days_until(date) - 45;
+    Some(ganzhi(index))
+}
+
+/// 根据小时计算时辰地支。
+///
+/// `hour` 取值 0–23，按两小时一个时辰换算：23:00–00:59 为子时，
+/// 01:00–02:59 为丑时，依次类推，21:00–22:59 为亥时。超出 0–23 的值按 24 取模。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, hour_zhi};
+///
+/// assert_eq!(hour_zhi(23), EarthlyBranch::Zi);
+/// assert_eq!(hour_zhi(0), EarthlyBranch::Zi);
+/// assert_eq!(hour_zhi(1), EarthlyBranch::Chou);
+/// assert_eq!(hour_zhi(24), hour_zhi(0));
+/// ```
+pub fn hour_zhi(hour: u8) -> EarthlyBranch {
+    let hour = hour % 24;
+    let index = hour.div_ceil(2) % 12;
+    EarthlyBranch::from_index(i32::from(index))
+}
+
+/// 根据小时和分钟计算当前时辰内的刻。
+///
+/// 每 15 分钟为一刻，每个时辰共 8 刻。例如：
+///
+/// - 23:00–23:14 为子时一刻，23:15–23:29 为子时二刻；
+/// - 00:00–00:14 为子时五刻，00:45–00:59 为子时八刻。
+///
+/// `hour` 超出 0–23 按 24 取模，`minute` 超出 0–59 按 60 取模。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::{minute_quarter, Quarter};
+///
+/// assert_eq!(minute_quarter(23, 0), Quarter::Q1);
+/// assert_eq!(minute_quarter(23, 15), Quarter::Q2);
+/// assert_eq!(minute_quarter(23, 45), Quarter::Q4);
+/// assert_eq!(minute_quarter(0, 0), Quarter::Q5);
+/// assert_eq!(minute_quarter(0, 45), Quarter::Q8);
+/// ```
+pub fn minute_quarter(hour: u8, minute: u8) -> Quarter {
+    let hour = hour % 24;
+    let minute = minute % 60;
+    let segment = if (hour & 1) == 1 { 0 } else { 4 };
+    let index = (minute / 15) + segment;
+    Quarter::from_index(i32::from(index))
+}
+
+/// 根据小时和分钟计算时刻（时辰地支和刻）。
+///
+/// 小时、分钟的范围以及越界取模规则见 [`hour_zhi`] 和 [`minute_quarter`]。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, Quarter, time_moment};
+///
+/// let moment = time_moment(23, 0);
+/// assert_eq!(moment.earthly_branch, EarthlyBranch::Zi);
+/// assert_eq!(moment.quarter, Quarter::Q1);
+/// assert_eq!(moment.as_chinese(), "子时一刻");
+/// assert_eq!(moment.as_pinyin(), "zishi yike");
+/// ```
+pub fn time_moment(hour: u8, minute: u8) -> Moment {
+    let h = hour_zhi(hour);
+    let quarter = minute_quarter(hour, minute);
+    Moment::new(h, quarter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::civil::days_in_solar_month;
+    use crate::calendar::solar_term::{get_term_month, get_term_solar_date};
+
+    /// 用独立于 `month_ganzhi` 的经典五虎遁公式计算期望值。
+    fn expected_month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+        let term_month = get_term_month(year, month, day)?;
+        // 立春之前仍属于上一干支年
+        let solar_year = if month <= 2 && term_month <= 2 {
+            year.checked_sub(1)?
+        } else {
+            year
+        };
+        let year_stem = (i64::from(solar_year) - 4).rem_euclid(10);
+        let branch_index = i64::from(term_month) - 1; // 子=0、丑=1、寅=2……
+        let branch_offset = (branch_index - 2).rem_euclid(12); // 寅月为 0
+        let month_stem = (year_stem * 2 + 2 + branch_offset).rem_euclid(10);
+        Some(GanZhi::new(
+            HeavenlyStem::from_index(month_stem as i32),
+            EarthlyBranch::from_index(branch_index as i32),
+        ))
+    }
+
+    #[test]
+    fn test_heavenly_stem_and_earthly_branch() {
+        let stems = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+        let stem_pinyin = [
+            "jia", "yi", "bing", "ding", "wu", "ji", "geng", "xin", "ren", "gui",
+        ];
+        for (index, (&chinese, &pinyin)) in stems.iter().zip(stem_pinyin.iter()).enumerate() {
+            let stem = HeavenlyStem::from_index(index as i32);
+            assert_eq!(stem.as_chinese(), chinese);
+            assert_eq!(stem.as_pinyin(), pinyin);
+        }
+        assert_eq!(HeavenlyStem::from_index(-1), HeavenlyStem::Gui);
+        assert_eq!(HeavenlyStem::from_index(10), HeavenlyStem::Jia);
+
+        let branches = [
+            "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥",
+        ];
+        let branch_pinyin = [
+            "zi", "chou", "yin", "mao", "chen", "si", "wu", "wei", "shen", "you", "xu", "hai",
+        ];
+        for (index, (&chinese, &pinyin)) in branches.iter().zip(branch_pinyin.iter()).enumerate() {
+            let branch = EarthlyBranch::from_index(index as i32);
+            assert_eq!(branch.as_chinese(), chinese);
+            assert_eq!(branch.as_pinyin(), pinyin);
+        }
+        assert_eq!(EarthlyBranch::from_index(-1), EarthlyBranch::Hai);
+        assert_eq!(EarthlyBranch::from_index(12), EarthlyBranch::Zi);
+    }
+
+    #[test]
+    fn test_ganzhi_formatting() {
+        let gz = GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Zi);
+        assert_eq!(gz.as_chinese(), "甲子");
+        assert_eq!(gz.as_pinyin(), "jiazi");
+
+        let gz = GanZhi::new(HeavenlyStem::Gui, EarthlyBranch::Hai);
+        assert_eq!(gz.as_chinese(), "癸亥");
+        assert_eq!(gz.as_pinyin(), "guihai");
+    }
+
+    #[test]
+    fn test_year_ganzhi() {
+        let cases = [
+            (1900, "庚子"),
+            (1984, "甲子"),
+            (2000, "庚辰"),
+            (2023, "癸卯"),
+            (2024, "甲辰"),
+            (2025, "乙巳"),
+        ];
+        for (year, expected) in cases {
+            assert_eq!(year_ganzhi(year).as_chinese(), expected);
+        }
+        assert_eq!(year_ganzhi(2024).as_pinyin(), "jiachen");
+        assert_eq!(year_ganzhi(2024), year_ganzhi(2024 + 60));
+        assert_eq!(year_ganzhi(2024), year_ganzhi(2024 - 60));
+        assert_eq!(year_ganzhi(i32::MAX), year_ganzhi(i32::MAX - 60));
+    }
+
+    #[test]
+    fn test_month_ganzhi_known_dates() {
+        let cases = [
+            (2003, 12, 6, "癸亥"),
+            (2003, 12, 7, "甲子"),
+            (2024, 1, 5, "甲子"),
+            (2024, 1, 6, "乙丑"),
+            (2024, 1, 20, "乙丑"),
+            (2024, 2, 3, "乙丑"),
+            (2024, 2, 4, "丙寅"),
+            (2024, 2, 19, "丙寅"),
+            (2025, 2, 2, "丁丑"),
+            (2025, 2, 3, "戊寅"),
+        ];
+        for (year, month, day, expected) in cases {
+            assert_eq!(
+                month_ganzhi(year, month, day).map(|gz| gz.as_chinese()),
+                Some(expected.to_string()),
+                "{}-{:02}-{:02} 干支月错误",
+                year,
+                month,
+                day
+            );
+        }
+
+        assert_eq!(month_ganzhi(2024, 0, 1), None);
+        assert_eq!(month_ganzhi(2024, 13, 1), None);
+        assert_eq!(month_ganzhi(2024, 2, 30), None);
+        assert_eq!(month_ganzhi(2023, 2, 29), None);
+        assert_eq!(month_ganzhi(1899, 1, 1), None);
+        assert_eq!(month_ganzhi(3001, 1, 1), None);
+    }
+
+    #[test]
+    fn test_month_ganzhi_all_supported_years() {
+        for year in 1900..=3000 {
+            for month in 1..=12u8 {
+                let first_term_index = month * 2 - 1;
+                let first_term = get_term_solar_date(year, first_term_index)
+                    .unwrap_or_else(|| panic!("{} 年 {} 月的节气日期不存在", year, month));
+                let last_day = days_in_solar_month(year, month);
+                let mut days = vec![1, last_day, first_term.day];
+                if first_term.day > 1 {
+                    days.push(first_term.day - 1);
+                }
+
+                for day in days {
+                    let expected = expected_month_ganzhi(year, month, day).unwrap_or_else(|| {
+                        panic!("{} 年 {} 月 {} 日无法计算期望干支月", year, month, day)
+                    });
+                    assert_eq!(
+                        month_ganzhi(year, month, day),
+                        Some(expected),
+                        "{} 年 {} 月 {} 日干支月不一致",
+                        year,
+                        month,
+                        day
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_day_ganzhi() {
+        assert_eq!(day_ganzhi(2000, 1, 1).unwrap().as_chinese(), "戊午");
+        assert_eq!(day_ganzhi(2024, 2, 9).unwrap().as_chinese(), "癸卯");
+        assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+
+        // 60 天为一个周期；2000 年是闰年，1 月 1 日到 3 月 1 日相差 60 天
+        assert_eq!(day_ganzhi(2000, 1, 1), day_ganzhi(2000, 3, 1));
+
+        assert_eq!(day_ganzhi(2024, 0, 1), None);
+        assert_eq!(day_ganzhi(2024, 13, 1), None);
+        assert_eq!(day_ganzhi(2024, 2, 0), None);
+        assert_eq!(day_ganzhi(2024, 2, 30), None);
+        assert_eq!(day_ganzhi(2023, 2, 29), None);
+        assert_eq!(day_ganzhi(2024, 4, 31), None);
+
+        // 极端年份也不能因 i32 截断或计算溢出导致 panic
+        assert!(day_ganzhi(i32::MAX, 12, 31).is_some());
+        assert!(day_ganzhi(i32::MIN, 1, 1).is_some());
+    }
+
+    #[test]
+    fn test_quarter_indices_and_names() {
+        let names = [
+            "一刻", "二刻", "三刻", "四刻", "五刻", "六刻", "七刻", "八刻",
+        ];
+        let pinyins = [
+            "yike", "erke", "sanke", "sike", "wuke", "liuke", "qike", "bake",
+        ];
+        for (index, (&chinese, &pinyin)) in names.iter().zip(pinyins.iter()).enumerate() {
+            let quarter = Quarter::from_index(index as i32);
+            assert_eq!(quarter.as_chinese(), chinese);
+            assert_eq!(quarter.as_pinyin(), pinyin);
+        }
+        assert_eq!(Quarter::from_index(0), Quarter::Q1);
+        assert_eq!(Quarter::from_index(7), Quarter::Q8);
+        assert_eq!(Quarter::from_index(-1), Quarter::Q8);
+        assert_eq!(Quarter::from_index(8), Quarter::Q1);
+    }
+
+    #[test]
+    fn test_hour_zhi() {
+        let cases = [
+            (0, EarthlyBranch::Zi),
+            (1, EarthlyBranch::Chou),
+            (2, EarthlyBranch::Chou),
+            (3, EarthlyBranch::Yin),
+            (4, EarthlyBranch::Yin),
+            (5, EarthlyBranch::Mao),
+            (6, EarthlyBranch::Mao),
+            (7, EarthlyBranch::Chen),
+            (8, EarthlyBranch::Chen),
+            (9, EarthlyBranch::Si),
+            (10, EarthlyBranch::Si),
+            (11, EarthlyBranch::Wu),
+            (12, EarthlyBranch::Wu),
+            (13, EarthlyBranch::Wei),
+            (14, EarthlyBranch::Wei),
+            (15, EarthlyBranch::Shen),
+            (16, EarthlyBranch::Shen),
+            (17, EarthlyBranch::You),
+            (18, EarthlyBranch::You),
+            (19, EarthlyBranch::Xu),
+            (20, EarthlyBranch::Xu),
+            (21, EarthlyBranch::Hai),
+            (22, EarthlyBranch::Hai),
+            (23, EarthlyBranch::Zi),
+        ];
+        for (hour, expected) in cases {
+            assert_eq!(hour_zhi(hour), expected, "{} 时对应的时辰错误", hour);
+        }
+        assert_eq!(hour_zhi(24), hour_zhi(0));
+        assert_eq!(hour_zhi(255), hour_zhi(15));
+    }
+
+    #[test]
+    fn test_minute_quarter() {
+        assert_eq!(minute_quarter(23, 0), Quarter::Q1);
+        assert_eq!(minute_quarter(23, 14), Quarter::Q1);
+        assert_eq!(minute_quarter(23, 15), Quarter::Q2);
+        assert_eq!(minute_quarter(23, 30), Quarter::Q3);
+        assert_eq!(minute_quarter(23, 45), Quarter::Q4);
+        assert_eq!(minute_quarter(23, 59), Quarter::Q4);
+
+        assert_eq!(minute_quarter(0, 0), Quarter::Q5);
+        assert_eq!(minute_quarter(0, 14), Quarter::Q5);
+        assert_eq!(minute_quarter(0, 15), Quarter::Q6);
+        assert_eq!(minute_quarter(0, 30), Quarter::Q7);
+        assert_eq!(minute_quarter(0, 45), Quarter::Q8);
+        assert_eq!(minute_quarter(0, 59), Quarter::Q8);
+
+        assert_eq!(minute_quarter(1, 0), Quarter::Q1);
+        assert_eq!(minute_quarter(2, 0), Quarter::Q5);
+        assert_eq!(minute_quarter(2, 59), Quarter::Q8);
+        assert_eq!(minute_quarter(0, 60), Quarter::Q5);
+    }
+
+    #[test]
+    fn test_time_moment() {
+        assert_eq!(
+            time_moment(23, 0),
+            Moment::new(EarthlyBranch::Zi, Quarter::Q1)
+        );
+        assert_eq!(time_moment(23, 0).as_chinese(), "子时一刻");
+        assert_eq!(time_moment(23, 45).as_chinese(), "子时四刻");
+        assert_eq!(time_moment(0, 0).as_chinese(), "子时五刻");
+        assert_eq!(time_moment(0, 45).as_chinese(), "子时八刻");
+        assert_eq!(time_moment(13, 30).as_chinese(), "未时三刻");
+        assert_eq!(time_moment(13, 30).as_pinyin(), "weishi sanke");
+        assert_eq!(time_moment(24, 0), time_moment(0, 0));
+    }
+}

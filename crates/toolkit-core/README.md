@@ -74,6 +74,10 @@ assert_eq!(round(1.005, 2), Some(1.01));
   `lunar_to_solar(lunar)` 返回 `Option<Date>`；
 - 中文名称辅助函数：`lunar_day_cn_name(day)`、`lunar_month_cn_name(month)`、
   `lunar_year_animal(year)`，分别返回农历日期、月份名称和十二生肖；
+- 月份名称实例方法：`LunarDate::as_month_chinese()` 调用 `lunar_month_cn_name`，
+  并在闰月时自动添加“闰”前缀；
+- 日期名称实例方法：`LunarDate::as_day_chinese()` 调用 `lunar_day_cn_name`，
+  返回“初一”至“三十”；
 - 支持范围：公历 1900-01-31（农历 1900 年正月初一）至 2100-12-31；
   日期非法、早于基准日或超出农历表范围时返回 `None`。
 
@@ -100,6 +104,14 @@ assert_eq!(
 assert_eq!(lunar_day_cn_name(1).as_deref(), Some("初一"));
 assert_eq!(lunar_month_cn_name(12).as_deref(), Some("十二月"));
 assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
+
+// LunarDate 的月份名称方法会自动处理闰月前缀
+let leap_month = LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true };
+assert_eq!(leap_month.as_month_chinese().as_deref(), Some("闰二月"));
+
+// LunarDate 的日期名称方法
+let first_day = LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false };
+assert_eq!(first_day.as_day_chinese().as_deref(), Some("初一"));
 ```
 
 实现说明：
@@ -111,9 +123,12 @@ assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
 
 ### `calendar::solar_term` — 二十四节气查询
 
-基于 1900–3000 年（共 1101 年）的二十四节气日期速查表，根据公历日期查询当天的节气名称。
+基于 1900–3000 年（共 1101 年）的二十四节气日期速查表，根据公历日期查询当天的节气。
 数据表使用十六进制编码，每 5 个字符对应连续两个月内的 4 个节气日期。
 
+- 节气枚举：`solar_term::SolarTerm`，提供 `from_index`、`as_index`、`as_chinese`、
+  `as_pinyin`；
+- 查询节气：`solar_term::get_solar_term(year, month, day) -> Option<SolarTerm>`；
 - 查询函数：`solar_term::get_solar_term_name(year, month, day) -> Option<&'static str>`；
 - 查询节气日期：`solar_term::get_term_solar_date(year, term_index) -> Option<Date>`，
   `term_index` 取 1–24（小寒=1、大寒=2、立春=3、……、冬至=24）；
@@ -125,9 +140,12 @@ assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
 ```rust
 use aurora_toolkit_core::calendar::date::Date;
 use aurora_toolkit_core::calendar::solar_term::{
-    get_solar_term_name, get_term_month, get_term_solar_date,
+    get_solar_term, get_solar_term_name, get_term_month, get_term_solar_date, SolarTerm,
 };
 
+assert_eq!(get_solar_term(2024, 2, 4), Some(SolarTerm::LiChun));
+assert_eq!(SolarTerm::LiChun.as_chinese(), "立春");
+assert_eq!(SolarTerm::LiChun.as_pinyin(), "lichun");
 assert_eq!(get_solar_term_name(2024, 2, 4), Some("立春"));
 assert_eq!(get_solar_term_name(2024, 2, 5), None);
 assert_eq!(get_solar_term_name(2101, 1, 5), Some("小寒"));
@@ -146,6 +164,37 @@ assert_eq!(get_term_month(2024, 2, 4), Some(3));
 - 每段 5 个字符先转成十进制，再按 1、2、1、2 位切分为 4 个日期，
   分别对应当年连续两个月的第一个月两个节气和第二个月两个节气；
 - 表数据覆盖 1900–3000 年，共 1101 年。
+
+### `calendar::ganzhi` — 干支与时辰
+
+提供天干地支、六十甲子、干支纪年/月/日以及时辰和刻的计算。
+
+- 干支类型：`HeavenlyStem`（十天干）、`EarthlyBranch`（十二地支）、
+  `GanZhi`（干支组合），均支持 `as_chinese()` 与 `as_pinyin()`；
+- 干支年：`year_ganzhi(year: i32) -> GanZhi`，按年份数字计算，支持任意 `i32` 年份，
+  不处理立春/春节的日期边界；
+- 干支月：`month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  依据 1900–3000 年的节气日期表，以立春、惊蛰等节气为分界，并正确处理立春早于
+  农历春节的年份；年份越界或日期非法时返回 `None`；
+- 干支日：`day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  以公元 1 年 1 月 1 日为基准，60 天一个周期；日期非法时返回 `None`；
+- 时辰：`hour_zhi(hour: u8) -> EarthlyBranch`（23:00–00:59 为子时），
+  `minute_quarter(hour: u8, minute: u8) -> Quarter`（1 刻 = 15 分钟，每个时辰 8 刻），
+  `time_moment(hour: u8, minute: u8) -> Moment`；小时按 24 取模、分钟按 60 取模；
+- 索引约定：`HeavenlyStem::from_index`、`EarthlyBranch::from_index` 和
+  `Quarter::from_index` 均从 0 开始循环取余（`Quarter` 的 0–7 对应一刻至八刻）。
+
+```rust
+use aurora_toolkit_core::calendar::ganzhi::{
+    day_ganzhi, month_ganzhi, time_moment, year_ganzhi,
+};
+
+assert_eq!(year_ganzhi(2024).as_chinese(), "甲辰");
+assert_eq!(month_ganzhi(2024, 2, 4).unwrap().as_chinese(), "丙寅");
+assert_eq!(month_ganzhi(2024, 2, 3).unwrap().as_chinese(), "乙丑");
+assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+assert_eq!(time_moment(23, 0).as_chinese(), "子时一刻");
+```
 
 ## 许可证
 

@@ -11,9 +11,11 @@
 //!   [`Date`](calendar::date::Date)、公历转农历
 //!   [`solar_to_lunar`](calendar::lunar_calendar::solar_to_lunar) 与农历转公历
 //!   [`lunar_to_solar`](calendar::lunar_calendar::lunar_to_solar)、二十四节气查询
+//!   [`SolarTerm`](calendar::solar_term::SolarTerm) 与
 //!   [`get_solar_term_name`](calendar::solar_term::get_solar_term_name)、
 //!   [`get_term_solar_date`](calendar::solar_term::get_term_solar_date)、
-//!   [`get_term_month`](calendar::solar_term::get_term_month)。
+//!   [`get_term_month`](calendar::solar_term::get_term_month)，以及干支纪年/月/日
+//!   和时辰工具 [`calendar::ganzhi`]。
 //!
 //! ## 安装
 //!

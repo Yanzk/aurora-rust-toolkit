@@ -4,6 +4,8 @@
 //!
 //! 提供以下函数：
 //!
+//! - [`SolarTerm`]：二十四节气枚举及其中文、拼音名称；
+//! - [`get_solar_term`]：查询指定公历日期对应的 [`SolarTerm`]；
 //! - [`get_solar_term_name`]：查询指定公历日期对应的节气名称；
 //! - [`get_term_solar_date`]：查询指定年份、节气序号对应的公历日期；
 //! - [`get_term_month`]：查询指定公历日期对应的节气月序。
@@ -1144,11 +1146,204 @@ const TERMS_NAME: &[&str] = &[
     "小暑", "大暑", "立秋", "处暑", "白露", "秋分", "寒露", "霜降", "立冬", "小雪", "大雪", "冬至",
 ];
 
+/// 二十四节气。
+///
+/// 枚举顺序与 [`get_term_solar_date`] 使用的节气序号一致：小寒=1、大寒=2、
+/// 立春=3、……、冬至=24。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolarTerm {
+    /// 小寒
+    XiaoHan,
+    /// 大寒
+    DaHan,
+    /// 立春
+    LiChun,
+    /// 雨水
+    YuShui,
+    /// 惊蛰
+    JingZhe,
+    /// 春分
+    ChunFen,
+    /// 清明
+    QingMing,
+    /// 谷雨
+    GuYu,
+    /// 立夏
+    LiXia,
+    /// 小满
+    XiaoMan,
+    /// 芒种
+    MangZhong,
+    /// 夏至
+    XiaZhi,
+    /// 小暑
+    XiaoShu,
+    /// 大暑
+    DaShu,
+    /// 立秋
+    LiQiu,
+    /// 处暑
+    ChuShu,
+    /// 白露
+    BaiLu,
+    /// 秋分
+    QiuFen,
+    /// 寒露
+    HanLu,
+    /// 霜降
+    ShuangJiang,
+    /// 立冬
+    LiDong,
+    /// 小雪
+    XiaoXue,
+    /// 大雪
+    DaXue,
+    /// 冬至
+    DongZhi,
+}
+
+impl SolarTerm {
+    /// 按节气序号获取节气。
+    ///
+    /// `index` 取值 1–24（小寒=1、大寒=2、立春=3、……、冬至=24），越界返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::solar_term::SolarTerm;
+    ///
+    /// assert_eq!(SolarTerm::from_index(1).map(|t| t.as_chinese()), Some("小寒"));
+    /// assert_eq!(SolarTerm::from_index(3), Some(SolarTerm::LiChun));
+    /// assert_eq!(SolarTerm::from_index(0), None);
+    /// assert_eq!(SolarTerm::from_index(25), None);
+    /// ```
+    pub fn from_index(index: u8) -> Option<Self> {
+        let term = match index {
+            1 => Self::XiaoHan,
+            2 => Self::DaHan,
+            3 => Self::LiChun,
+            4 => Self::YuShui,
+            5 => Self::JingZhe,
+            6 => Self::ChunFen,
+            7 => Self::QingMing,
+            8 => Self::GuYu,
+            9 => Self::LiXia,
+            10 => Self::XiaoMan,
+            11 => Self::MangZhong,
+            12 => Self::XiaZhi,
+            13 => Self::XiaoShu,
+            14 => Self::DaShu,
+            15 => Self::LiQiu,
+            16 => Self::ChuShu,
+            17 => Self::BaiLu,
+            18 => Self::QiuFen,
+            19 => Self::HanLu,
+            20 => Self::ShuangJiang,
+            21 => Self::LiDong,
+            22 => Self::XiaoXue,
+            23 => Self::DaXue,
+            24 => Self::DongZhi,
+            _ => return None,
+        };
+        Some(term)
+    }
+
+    /// 返回节气在一年中的序号（小寒=1、大寒=2、……、冬至=24）。
+    pub fn as_index(&self) -> u8 {
+        match self {
+            Self::XiaoHan => 1,
+            Self::DaHan => 2,
+            Self::LiChun => 3,
+            Self::YuShui => 4,
+            Self::JingZhe => 5,
+            Self::ChunFen => 6,
+            Self::QingMing => 7,
+            Self::GuYu => 8,
+            Self::LiXia => 9,
+            Self::XiaoMan => 10,
+            Self::MangZhong => 11,
+            Self::XiaZhi => 12,
+            Self::XiaoShu => 13,
+            Self::DaShu => 14,
+            Self::LiQiu => 15,
+            Self::ChuShu => 16,
+            Self::BaiLu => 17,
+            Self::QiuFen => 18,
+            Self::HanLu => 19,
+            Self::ShuangJiang => 20,
+            Self::LiDong => 21,
+            Self::XiaoXue => 22,
+            Self::DaXue => 23,
+            Self::DongZhi => 24,
+        }
+    }
+
+    /// 返回中文名称，如 `"立春"`。
+    pub fn as_chinese(&self) -> &'static str {
+        match self {
+            Self::XiaoHan => "小寒",
+            Self::DaHan => "大寒",
+            Self::LiChun => "立春",
+            Self::YuShui => "雨水",
+            Self::JingZhe => "惊蛰",
+            Self::ChunFen => "春分",
+            Self::QingMing => "清明",
+            Self::GuYu => "谷雨",
+            Self::LiXia => "立夏",
+            Self::XiaoMan => "小满",
+            Self::MangZhong => "芒种",
+            Self::XiaZhi => "夏至",
+            Self::XiaoShu => "小暑",
+            Self::DaShu => "大暑",
+            Self::LiQiu => "立秋",
+            Self::ChuShu => "处暑",
+            Self::BaiLu => "白露",
+            Self::QiuFen => "秋分",
+            Self::HanLu => "寒露",
+            Self::ShuangJiang => "霜降",
+            Self::LiDong => "立冬",
+            Self::XiaoXue => "小雪",
+            Self::DaXue => "大雪",
+            Self::DongZhi => "冬至",
+        }
+    }
+
+    /// 返回拼音，如 `"lichun"`。
+    pub fn as_pinyin(&self) -> &'static str {
+        match self {
+            Self::XiaoHan => "xiaohan",
+            Self::DaHan => "dahan",
+            Self::LiChun => "lichun",
+            Self::YuShui => "yushui",
+            Self::JingZhe => "jingzhe",
+            Self::ChunFen => "chunfen",
+            Self::QingMing => "qingming",
+            Self::GuYu => "guyu",
+            Self::LiXia => "lixia",
+            Self::XiaoMan => "xiaoman",
+            Self::MangZhong => "mangzhong",
+            Self::XiaZhi => "xiazhi",
+            Self::XiaoShu => "xiaoshu",
+            Self::DaShu => "dashu",
+            Self::LiQiu => "liqiu",
+            Self::ChuShu => "chushu",
+            Self::BaiLu => "bailu",
+            Self::QiuFen => "qiufen",
+            Self::HanLu => "hanlu",
+            Self::ShuangJiang => "shuangjiang",
+            Self::LiDong => "lidong",
+            Self::XiaoXue => "xiaoxue",
+            Self::DaXue => "daxue",
+            Self::DongZhi => "dongzhi",
+        }
+    }
+}
+
 /// 节气表覆盖的起始年份（含）
-const YEAR_START: i16 = 1900;
+const YEAR_START: i32 = 1900;
 
 /// 节气表覆盖的结束年份（含）
-const YEAR_END: i16 = 3000;
+const YEAR_END: i32 = 3000;
 
 /// 解析节气速查表中某一年、某一段的数据。
 ///
@@ -1159,8 +1354,8 @@ const YEAR_END: i16 = 3000;
 /// # 返回
 ///    - `[u8; 4]`：4 个节气的日期，按顺序对应当年连续两个月的 4 个节气。
 ///    - `None`：年份、分段越界或节气数据格式异常。
-fn term_dates_in_segment(year: i16, segment: usize) -> Option<[u8; 4]> {
-    let year_index = usize::try_from(i32::from(year) - i32::from(YEAR_START)).ok()?;
+fn term_dates_in_segment(year: i32, segment: usize) -> Option<[u8; 4]> {
+    let year_index = usize::try_from(year.checked_sub(YEAR_START)?).ok()?;
     let table = *TERM_INFO.get(year_index)?;
     let start = segment.checked_mul(5)?;
     let hex = table.get(start..start.checked_add(5)?)?;
@@ -1176,6 +1371,41 @@ fn term_dates_in_segment(year: i16, segment: usize) -> Option<[u8; 4]> {
         bytes[3] - b'0',
         (bytes[4] - b'0') * 10 + (bytes[5] - b'0'),
     ])
+}
+
+/// 根据公历日期查询当天的节气。
+///
+/// - `year`：公历年份，支持 1900–3000；
+/// - `month`：公历月份，取值 1–12；
+/// - `day`：公历日期，需为当月合法日期。
+///
+/// 年份越界、日期非法或当天不是节气时返回 `None`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::solar_term::{get_solar_term, SolarTerm};
+///
+/// assert_eq!(get_solar_term(2024, 1, 6), Some(SolarTerm::XiaoHan));
+/// assert_eq!(get_solar_term(2024, 2, 4), Some(SolarTerm::LiChun));
+/// assert_eq!(get_solar_term(2024, 2, 5), None);
+/// ```
+pub fn get_solar_term(year: i32, month: u8, day: u8) -> Option<SolarTerm> {
+    if !(YEAR_START..=YEAR_END).contains(&year) || !super::civil::is_valid_solar(year, month, day) {
+        return None;
+    }
+    let segment = ((month - 1) / 2) as usize;
+    let term_segment = term_dates_in_segment(year, segment)?;
+    // 奇数月份的节气在前2个，偶数月份的节气在后两个
+    let off_set = if (month & 1) == 1 { 0 } else { 2 };
+    let index = if day == term_segment[off_set] {
+        segment * 4 + off_set + 1
+    } else if day == term_segment[off_set + 1] {
+        segment * 4 + off_set + 2
+    } else {
+        return None;
+    };
+    SolarTerm::from_index(u8::try_from(index).ok()?)
 }
 
 /// 根据公历日期查询当天的节气名称。
@@ -1196,22 +1426,8 @@ fn term_dates_in_segment(year: i16, segment: usize) -> Option<[u8; 4]> {
 /// assert_eq!(get_solar_term_name(2024, 2, 5), None);
 /// assert_eq!(get_solar_term_name(2024, 13, 1), None);
 /// ```
-pub fn get_solar_term_name(year: i16, month: u8, day: u8) -> Option<&'static str> {
-    if !(YEAR_START..=YEAR_END).contains(&year)
-        || !super::civil::is_valid_solar(i32::from(year), month, day)
-    {
-        return None;
-    }
-    let segment = ((month - 1) / 2) as usize;
-    let term_segment = term_dates_in_segment(year, segment)?;
-    // 奇数月份的节气在前2个，偶数月份的节气在后两个
-    let off_set = if (month & 1) == 1 { 0 } else { 2 };
-    if day == term_segment[off_set] {
-        return Some(TERMS_NAME.get(segment * 4 + off_set)?);
-    } else if day == term_segment[off_set + 1] {
-        return Some(TERMS_NAME.get(segment * 4 + off_set + 1)?);
-    }
-    None
+pub fn get_solar_term_name(year: i32, month: u8, day: u8) -> Option<&'static str> {
+    get_solar_term(year, month, day).map(|term| term.as_chinese())
 }
 
 /// 根据年份和节气序号查询该节气的公历日期。
@@ -1240,7 +1456,7 @@ pub fn get_solar_term_name(year: i16, month: u8, day: u8) -> Option<&'static str
 /// assert_eq!(get_term_solar_date(2024, 0), None);
 /// assert_eq!(get_term_solar_date(2024, 25), None);
 /// ```
-pub fn get_term_solar_date(year: i16, term_index: u8) -> Option<Date> {
+pub fn get_term_solar_date(year: i32, term_index: u8) -> Option<Date> {
     if !(YEAR_START..=YEAR_END).contains(&year) {
         return None;
     }
@@ -1256,15 +1472,11 @@ pub fn get_term_solar_date(year: i16, term_index: u8) -> Option<Date> {
     // 计算节气 term_index 是所在段内第几个节气
     let segment_index = (term_index - 1) % 4;
     let day = *term_segment.get(usize::from(segment_index))?;
-    if !super::civil::is_valid_solar(i32::from(year), month, day) {
+    if !super::civil::is_valid_solar(year, month, day) {
         return None;
     }
 
-    Some(Date {
-        year: i32::from(year),
-        month,
-        day,
-    })
+    Some(Date { year, month, day })
 }
 
 /// 根据公历日期查询对应的节气月序（用于天干地支纪月）。
@@ -1297,10 +1509,8 @@ pub fn get_term_solar_date(year: i16, term_index: u8) -> Option<Date> {
 /// assert_eq!(get_term_month(2024, 2, 4), Some(3));
 /// assert_eq!(get_term_month(2024, 2, 30), None);
 /// ```
-pub fn get_term_month(year: i16, month: u8, day: u8) -> Option<u8> {
-    if !(YEAR_START..=YEAR_END).contains(&year)
-        || !super::civil::is_valid_solar(i32::from(year), month, day)
-    {
+pub fn get_term_month(year: i32, month: u8, day: u8) -> Option<u8> {
+    if !(YEAR_START..=YEAR_END).contains(&year) || !super::civil::is_valid_solar(year, month, day) {
         return None;
     }
 
@@ -1381,8 +1591,8 @@ mod tests {
 
         assert_eq!(get_solar_term_name(1899, 1, 6), None);
         assert_eq!(get_solar_term_name(3001, 1, 5), None);
-        assert_eq!(get_solar_term_name(i16::MIN, 1, 1), None);
-        assert_eq!(get_solar_term_name(i16::MAX, 1, 1), None);
+        assert_eq!(get_solar_term_name(i32::MIN, 1, 1), None);
+        assert_eq!(get_solar_term_name(i32::MAX, 1, 1), None);
     }
 
     #[test]
@@ -1440,8 +1650,8 @@ mod tests {
         assert_eq!(get_term_solar_date(2024, u8::MAX), None);
         assert_eq!(get_term_solar_date(1899, 1), None);
         assert_eq!(get_term_solar_date(3001, 1), None);
-        assert_eq!(get_term_solar_date(i16::MIN, 1), None);
-        assert_eq!(get_term_solar_date(i16::MAX, 24), None);
+        assert_eq!(get_term_solar_date(i32::MIN, 1), None);
+        assert_eq!(get_term_solar_date(i32::MAX, 24), None);
     }
 
     #[test]
@@ -1488,8 +1698,8 @@ mod tests {
         // 年份越界
         assert_eq!(get_term_month(1899, 1, 1), None);
         assert_eq!(get_term_month(3001, 1, 1), None);
-        assert_eq!(get_term_month(i16::MIN, 1, 1), None);
-        assert_eq!(get_term_month(i16::MAX, 12, 31), None);
+        assert_eq!(get_term_month(i32::MIN, 1, 1), None);
+        assert_eq!(get_term_month(i32::MAX, 12, 31), None);
     }
 
     #[test]
@@ -1582,5 +1792,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_solar_term_enum() {
+        let pinyin = [
+            "xiaohan",
+            "dahan",
+            "lichun",
+            "yushui",
+            "jingzhe",
+            "chunfen",
+            "qingming",
+            "guyu",
+            "lixia",
+            "xiaoman",
+            "mangzhong",
+            "xiazhi",
+            "xiaoshu",
+            "dashu",
+            "liqiu",
+            "chushu",
+            "bailu",
+            "qiufen",
+            "hanlu",
+            "shuangjiang",
+            "lidong",
+            "xiaoxue",
+            "daxue",
+            "dongzhi",
+        ];
+
+        assert_eq!(SolarTerm::from_index(0), None);
+        assert_eq!(SolarTerm::from_index(25), None);
+        assert_eq!(SolarTerm::from_index(u8::MAX), None);
+
+        for term_index in 1..=24u8 {
+            let term = SolarTerm::from_index(term_index).unwrap();
+            let offset = usize::from(term_index - 1);
+            assert_eq!(term.as_index(), term_index);
+            assert_eq!(term.as_chinese(), TERMS_NAME[offset]);
+            assert_eq!(term.as_pinyin(), pinyin[offset]);
+        }
+
+        for year in [1900, 2024, 3000] {
+            for term_index in 1..=24u8 {
+                let date = get_term_solar_date(year, term_index).unwrap();
+                let solar_year = date.year;
+                let term = SolarTerm::from_index(term_index).unwrap();
+                assert_eq!(get_solar_term(solar_year, date.month, date.day), Some(term));
+                assert_eq!(
+                    get_solar_term_name(solar_year, date.month, date.day),
+                    Some(term.as_chinese())
+                );
+            }
+        }
+
+        assert_eq!(get_solar_term(2024, 2, 5), None);
+        assert_eq!(get_solar_term(2024, 0, 1), None);
+        assert_eq!(get_solar_term(2024, 13, 1), None);
+        assert_eq!(get_solar_term(1899, 1, 6), None);
+        assert_eq!(get_solar_term(3001, 1, 6), None);
     }
 }
