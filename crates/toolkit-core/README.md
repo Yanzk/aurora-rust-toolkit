@@ -109,6 +109,44 @@ assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
 - 农历年分为平年（12 个月）和闰年（13 个月），闰年多出的一个月紧跟在同名的常规月之后；
 - 同时提供公历转农历 `solar_to_lunar` 与农历转公历 `lunar_to_solar`。
 
+### `calendar::solar_term` — 二十四节气查询
+
+基于 1900–3000 年（共 1101 年）的二十四节气日期速查表，根据公历日期查询当天的节气名称。
+数据表使用十六进制编码，每 5 个字符对应连续两个月内的 4 个节气日期。
+
+- 查询函数：`solar_term::get_solar_term_name(year, month, day) -> Option<&'static str>`；
+- 查询节气日期：`solar_term::get_term_solar_date(year, term_index) -> Option<Date>`，
+  `term_index` 取 1–24（小寒=1、大寒=2、立春=3、……、冬至=24）；
+- 查询节气月序：`solar_term::get_term_month(year, month, day) -> Option<u8>`，
+  以每个公历月的第一个节气为分界，返回 1–12 的节气月序（子月=1、丑月=2、寅月=3、……、亥月=12）；
+- 支持范围：公历 1900-01-01 至 3000-12-31；
+- 年份越界、日期非法或当天不是节气时返回 `None`。
+
+```rust
+use aurora_toolkit_core::calendar::date::Date;
+use aurora_toolkit_core::calendar::solar_term::{
+    get_solar_term_name, get_term_month, get_term_solar_date,
+};
+
+assert_eq!(get_solar_term_name(2024, 2, 4), Some("立春"));
+assert_eq!(get_solar_term_name(2024, 2, 5), None);
+assert_eq!(get_solar_term_name(2101, 1, 5), Some("小寒"));
+assert_eq!(get_solar_term_name(3001, 1, 5), None);
+assert_eq!(
+    get_term_solar_date(2024, 3),
+    Some(Date { year: 2024, month: 2, day: 4 })
+);
+assert_eq!(get_term_month(2024, 2, 3), Some(2));
+assert_eq!(get_term_month(2024, 2, 4), Some(3));
+```
+
+实现说明：
+
+- 数据表每年 30 个十六进制字符，分成 6 段，每段 5 个字符；
+- 每段 5 个字符先转成十进制，再按 1、2、1、2 位切分为 4 个日期，
+  分别对应当年连续两个月的第一个月两个节气和第二个月两个节气；
+- 表数据覆盖 1900–3000 年，共 1101 年。
+
 ## 许可证
 
 MIT
