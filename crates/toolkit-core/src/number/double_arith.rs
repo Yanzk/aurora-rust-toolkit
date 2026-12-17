@@ -35,10 +35,10 @@
 //! assert_eq!(round(1.005, 2), Some(1.01));
 //! ```
 
-pub use rust_decimal::RoundingStrategy;
-use rust_decimal::prelude::*;
 use rust_decimal::Decimal;
 use rust_decimal::MathematicalOps;
+pub use rust_decimal::RoundingStrategy;
+use rust_decimal::prelude::*;
 use std::cmp::Ordering;
 use std::ops::Neg;
 
@@ -635,15 +635,36 @@ mod tests {
     #[test]
     fn test_scale_modes() {
         assert_eq!(scale(1.234, 2, RoundingStrategy::ToZero), Some(1.23));
-        assert_eq!(scale(1.239, 2, RoundingStrategy::ToPositiveInfinity), Some(1.24));
-        assert_eq!(scale(-1.239, 2, RoundingStrategy::ToNegativeInfinity), Some(-1.24));
+        assert_eq!(
+            scale(1.239, 2, RoundingStrategy::ToPositiveInfinity),
+            Some(1.24)
+        );
+        assert_eq!(
+            scale(-1.239, 2, RoundingStrategy::ToNegativeInfinity),
+            Some(-1.24)
+        );
         assert_eq!(scale(1.231, 2, RoundingStrategy::AwayFromZero), Some(1.24));
-        assert_eq!(scale(-1.231, 2, RoundingStrategy::AwayFromZero), Some(-1.24));
-        assert_eq!(scale(1.235, 2, RoundingStrategy::MidpointAwayFromZero), Some(1.24));
-        assert_eq!(scale(1.235, 2, RoundingStrategy::MidpointNearestEven), Some(1.24));
-        assert_eq!(scale(1.245, 2, RoundingStrategy::MidpointNearestEven), Some(1.24));
+        assert_eq!(
+            scale(-1.231, 2, RoundingStrategy::AwayFromZero),
+            Some(-1.24)
+        );
+        assert_eq!(
+            scale(1.235, 2, RoundingStrategy::MidpointAwayFromZero),
+            Some(1.24)
+        );
+        assert_eq!(
+            scale(1.235, 2, RoundingStrategy::MidpointNearestEven),
+            Some(1.24)
+        );
+        assert_eq!(
+            scale(1.245, 2, RoundingStrategy::MidpointNearestEven),
+            Some(1.24)
+        );
         // 小数位不足时不做补零
-        assert_eq!(scale(1.2, 5, RoundingStrategy::MidpointAwayFromZero), Some(1.2));
+        assert_eq!(
+            scale(1.2, 5, RoundingStrategy::MidpointAwayFromZero),
+            Some(1.2)
+        );
     }
 
     #[test]

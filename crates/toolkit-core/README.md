@@ -1,6 +1,6 @@
 # aurora-toolkit-core
 
-Aurora Toolkit 的核心工具库（Rust）：提供**定长二进制位图**和**基于 `rust_decimal` 的高精度 `f64` 运算**。
+Aurora Toolkit 的核心工具库（Rust）：提供基础工具类。
 
 ## 安装
 
@@ -61,6 +61,44 @@ assert_eq!(round(1.005, 2), Some(1.01));
 - `Decimal` 最多支持约 28~29 位有效数字，默认除法保留 10 位小数（`DEF_DIV_SCALE`）；
 - 除 `power_f64` 外，所有函数返回 `Option<f64>`：入参为 `NaN` / `±∞`、超出 `Decimal` 范围、除数为 0 或结果溢出时返回 `None`；
 - `power_f64` 使用标准库 `f64::powf`，不是精确十进制运算。
+
+### `calendar::lunar_calendar` — 农历日期计算
+
+基于 1900–2100 年（共 201 年）农历数据表，提供公历日期到农历日期的换算。
+数据表中每年一个编码值，记录了闰月月份、闰月天数以及 1–12 月每月是 29 天还是 30 天。
+
+- 日期类型：`calendar::date::Date`（公历，`year` / `month` / `day`，年份为 `i32`，
+  不限于 1900–2100）与 `LunarDate`
+  （农历，额外带 `is_leap_month` 表示是否为闰月）；
+- 换算函数：`solar_to_lunar(solar)` 返回 `Option<LunarDate>`，
+  `lunar_to_solar(lunar)` 返回 `Option<Date>`；
+- 支持范围：公历 1900-01-31（农历 1900 年正月初一）至 2100-12-31；
+  日期非法、早于基准日或超出农历表范围时返回 `None`。
+
+```rust
+use aurora_toolkit_core::calendar::date::Date;
+use aurora_toolkit_core::calendar::lunar_calendar::{solar_to_lunar, LunarDate};
+
+let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 });
+assert_eq!(
+    lunar,
+    Some(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false })
+);
+
+// 闰月：`month` 表示被闰的月份，`is_leap_month` 标记它是闰月
+let leap = solar_to_lunar(Date { year: 2023, month: 3, day: 22 });
+assert_eq!(
+    leap,
+    Some(LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true })
+);
+```
+
+实现说明：
+
+- 先把公历日期换算成相对基准日 `1900-01-30` 的天数偏移，再逐年、逐月扣除农历年月的天数，
+  得到所属的农历年、月、日；
+- 农历年分为平年（12 个月）和闰年（13 个月），闰年多出的一个月紧跟在同名的常规月之后；
+- 同时提供公历转农历 `solar_to_lunar` 与农历转公历 `lunar_to_solar`。
 
 ## 许可证
 

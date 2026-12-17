@@ -9,3 +9,4 @@
 * aurora-toolkit-core
     * bit_map: 二进制按位工具
     * double_arith: f64精度运算工具，内部使用rust_decimal 实现
+    * calendar: 农历日期转换工具，当前支持公历转农历

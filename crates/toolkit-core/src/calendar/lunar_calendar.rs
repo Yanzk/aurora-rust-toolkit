@@ -1,0 +1,761 @@
+//! 农历日历工具模块。
+//!
+//! 本模块基于 1900–2100 年（共 201 年）的农历数据表，提供公历日期与农历日期的相互换算：
+//!
+//! - [`Date`]：公历（阳历）日期；
+//! - [`LunarDate`]：农历（阴历）日期，包含闰月标记；
+//! - [`solar_to_lunar`]：公历转农历；
+//! - [`lunar_to_solar`]：农历转公历。
+//!
+//! 公历转农历支持的输入范围为公历 1900-01-31（农历 1900 年正月初一）至
+//! 2100-12-31；农历转公历要求农历年份在 1900–2100 之间，且换算结果不能超出
+//! 2100-12-31。非法日期、早于基准日或超出支持范围的日期会返回 `None`。
+//!
+//! # 示例
+//!
+//! ```
+//! use aurora_toolkit_core::calendar::date::Date;
+//! use aurora_toolkit_core::calendar::lunar_calendar::{solar_to_lunar, LunarDate};
+//!
+//! let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 });
+//! assert_eq!(
+//!     lunar,
+//!     Some(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false })
+//! );
+//! ```
+
+use super::civil::{civil_from_days, days_from_civil, days_in_solar_month};
+use super::date::Date;
+
+/// 农历（阴历）日期。
+///
+/// - `year`：农历年份（1900–2100）；
+/// - `month`：农历月份（1–12），闰月时表示被闰的月份，
+///   例如“闰二月”用 `month = 2, is_leap_month = true` 表示；
+/// - `day`：农历日（1–30）；
+/// - `is_leap_month`：是否闰月。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::lunar_calendar::LunarDate;
+///
+/// let leap_month = LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true };
+/// assert!(leap_month.is_leap_month);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LunarDate {
+    /// 农历年份
+    pub year: i16,
+    /// 农历月份，取值 1-12；闰月时表示被闰的月份
+    pub month: u8,
+    /// 农历日期，取值 1-30
+    pub day: u8,
+    /// 是否闰月
+    pub is_leap_month: bool,
+}
+
+/// 农历信息表，采用二进制位存储，每年一个编码值，共 201 年（1900-2100）。
+///
+/// 位布局（从低位到高位）：
+///
+/// ```text
+/// 位:  16      15 ................. 4   3 ... 0
+///      |        |                   |   |
+///      |        |                   |    └── 4位：闰月月份（0 表示无闰月）
+///      |        └───────────────────┘
+///      |        1-12 月天数：每位对应一个月，0=29天，1=30天
+///      └── 闰月天数：1=30天，0=29天
+/// ```
+///
+/// 示例：`0x04bd8`（1900年）
+/// - 低 4 位 `0x8` → 闰八月
+/// - 第 16 位 → 闰月天数
+/// - 第 4~15 位 → 1-12 月各自的大小月
+const LUNAR_INFO: [u32; 201] = [
+    0x04bd8, 0x04ae0, 0x0a570, 0x054d5, 0x0d260, 0x0d950, 0x16554, 0x056a0, 0x09ad0, 0x055d2,
+    0x04ae0, 0x0a5b6, 0x0a4d0, 0x0d250, 0x1d255, 0x0b540, 0x0d6a0, 0x0ada2, 0x095b0, 0x14977,
+    0x04970, 0x0a4b0, 0x0b4b5, 0x06a50, 0x06d40, 0x1ab54, 0x02b60, 0x09570, 0x052f2, 0x04970,
+    0x06566, 0x0d4a0, 0x0ea50, 0x06e95, 0x05ad0, 0x02b60, 0x186e3, 0x092e0, 0x1c8d7, 0x0c950,
+    0x0d4a0, 0x1d8a6, 0x0b550, 0x056a0, 0x1a5b4, 0x025d0, 0x092d0, 0x0d2b2, 0x0a950, 0x0b557,
+    0x06ca0, 0x0b550, 0x15355, 0x04da0, 0x0a5b0, 0x14573, 0x052b0, 0x0a9a8, 0x0e950, 0x06aa0,
+    0x0aea6, 0x0ab50, 0x04b60, 0x0aae4, 0x0a570, 0x05260, 0x0f263, 0x0d950, 0x05b57, 0x056a0,
+    0x096d0, 0x04dd5, 0x04ad0, 0x0a4d0, 0x0d4d4, 0x0d250, 0x0d558, 0x0b540, 0x0b6a0, 0x195a6,
+    0x095b0, 0x049b0, 0x0a974, 0x0a4b0, 0x0b27a, 0x06a50, 0x06d40, 0x0af46, 0x0ab60, 0x09570,
+    0x04af5, 0x04970, 0x064b0, 0x074a3, 0x0ea50, 0x06b58, 0x055c0, 0x0ab60, 0x096d5, 0x092e0,
+    0x0c960, 0x0d954, 0x0d4a0, 0x0da50, 0x07552, 0x056a0, 0x0abb7, 0x025d0, 0x092d0, 0x0cab5,
+    0x0a950, 0x0b4a0, 0x0baa4, 0x0ad50, 0x055d9, 0x04ba0, 0x0a5b0, 0x15176, 0x052b0, 0x0a930,
+    0x07954, 0x06aa0, 0x0ad50, 0x05b52, 0x04b60, 0x0a6e6, 0x0a4e0, 0x0d260, 0x0ea65, 0x0d530,
+    0x05aa0, 0x076a3, 0x096d0, 0x04afb, 0x04ad0, 0x0a4d0, 0x1d0b6, 0x0d250, 0x0d520, 0x0dd45,
+    0x0b5a0, 0x056d0, 0x055b2, 0x049b0, 0x0a577, 0x0a4b0, 0x0aa50, 0x1b255, 0x06d20, 0x0ada0,
+    0x14b63, 0x09370, 0x049f8, 0x04970, 0x064b0, 0x168a6, 0x0ea50, 0x06b20, 0x1a6c4, 0x0aae0,
+    0x0a2e0, 0x0d2e3, 0x0c960, 0x0d557, 0x0d4a0, 0x0da50, 0x05d55, 0x056a0, 0x0a6d0, 0x055d4,
+    0x052d0, 0x0a9b8, 0x0a950, 0x0b4a0, 0x0b6a6, 0x0ad50, 0x055a0, 0x0aba4, 0x0a5b0, 0x052b0,
+    0x0b273, 0x06930, 0x07337, 0x06aa0, 0x0ad50, 0x14b55, 0x04b60, 0x0a570, 0x054e4, 0x0d160,
+    0x0e968, 0x0d520, 0x0daa0, 0x16aa6, 0x056d0, 0x04ae0, 0x0a9d4, 0x0a2d0, 0x0d150, 0x0f252,
+    0x0d520,
+];
+
+/// 计算农历偏移量时使用的基准日：公历 1900-01-30。
+///
+/// 农历 1900 年正月初一是公历 1900-01-31，因此以 01-30 为基准日时，
+/// 偏移量是从正月初一（01-31）开始按 1 计数的：01-31 对应偏移量 1。
+const BASE_DATE: Date = Date {
+    year: 1900,
+    month: 1,
+    day: 30,
+};
+
+/// 农历表覆盖的起始年份（含）
+const YEAR_START: i16 = 1900;
+
+/// 农历表覆盖的结束年份（含），对应 `LUNAR_INFO` 的最后一个下标
+const YEAR_END: i16 = 2100;
+
+/// 校验公历日期的年、月、日是否在合法范围内。
+///
+/// 年份限制在 `YEAR_START..=YEAR_END`（1900–2100），月份限制在 1–12，
+/// 日期不能超过该年该月的实际天数。
+fn is_valid_solar(solar: Date) -> bool {
+    if solar.year < i32::from(YEAR_START) || solar.year > i32::from(YEAR_END) {
+        return false;
+    }
+    if !(1..=12).contains(&solar.month) {
+        return false;
+    }
+    let max_day = days_in_solar_month(solar.year, solar.month);
+    solar.day >= 1 && solar.day <= max_day
+}
+
+/// 计算公历日期相对基准日 1900-01-30 的天数偏移。
+///
+/// 农历 1900 年正月初一是公历 1900-01-31，所以返回值从 1 开始：
+/// 1900-01-31 返回 `Some(1)`（对应农历 1900 年正月初一），此后逐日递增。
+///
+/// # 返回值
+///
+/// - `Some(n)`：距离基准日的天数；
+/// - `None`：公历日期非法、早于基准日，或年份超出 1900–2100 范围。
+fn solar_day_offset(solar: Date) -> Option<u32> {
+    if !is_valid_solar(solar) {
+        return None;
+    }
+
+    let target = days_from_civil(solar.year, solar.month as u32, solar.day as u32);
+    let base = days_from_civil(BASE_DATE.year, BASE_DATE.month as u32, BASE_DATE.day as u32);
+    let delta = target - base;
+    if delta <= 0 { None } else { Some(delta as u32) }
+}
+
+/// 获取农历某年的闰月月份，`0` 表示该年没有闰月。
+///
+/// `lunar_year` 必须在 `YEAR_START..=YEAR_END` 范围内。
+fn lunar_leap_month(lunar_year: i16) -> u8 {
+    let idx = (lunar_year - YEAR_START) as usize;
+    (LUNAR_INFO[idx] & 0xf) as u8
+}
+
+/// 计算农历某年闰月的天数。
+///
+/// 该年没有闰月时返回 0；有闰月时由数据表第 16 位（`0x10000`）决定是 30 天还是 29 天。
+fn lunar_leap_month_days(lunar_year: i16) -> u32 {
+    if lunar_leap_month(lunar_year) == 0 {
+        return 0;
+    }
+    let idx = (lunar_year - YEAR_START) as usize;
+    if (LUNAR_INFO[idx] & 0x10000) != 0 {
+        30
+    } else {
+        29
+    }
+}
+
+/// 计算农历某年某个常规月（非闰月）的天数。
+///
+/// 数据表中该月对应的位为 `0x10000 >> lunar_month`：
+/// 该位为 1 表示 30 天，为 0 表示 29 天。`lunar_month` 取值为 1–12。
+fn lunar_days_in_month(lunar_year: i16, lunar_month: u8) -> u32 {
+    let idx = (lunar_year - YEAR_START) as usize;
+    if (LUNAR_INFO[idx] & (0x10000 >> lunar_month)) == 0 {
+        29
+    } else {
+        30
+    }
+}
+/// 计算农历某年的总天数。
+///
+/// 由 12 个常规月（每月 29 或 30 天）加上可能存在的闰月天数组成。
+/// 实现上以 348 天（12 × 29 天）为基数，再逐位统计 30 天的月份。
+fn lunar_days_in_year(lunar_year: i16) -> u32 {
+    let idx = (lunar_year - YEAR_START) as usize;
+    let mut sum = 348u32;
+    let mut i = 0x8000u32;
+    while i > 0x8 {
+        if LUNAR_INFO[idx] & i != 0 {
+            sum += 1;
+        }
+        i >>= 1;
+    }
+    sum + lunar_leap_month_days(lunar_year)
+}
+
+/// 将公历日期转换为农历日期。
+///
+/// 支持的输入范围为农历表覆盖的 1900–2100 年，且公历日期不能早于
+/// 农历 1900 年正月初一对应的公历 1900-01-31。
+///
+/// # 参数
+///
+/// - `solar`：要转换的公历日期。
+///
+/// # 返回值
+///
+/// - `Some(LunarDate)`：转换成功；
+/// - `None`：公历日期非法、早于基准日或超出农历表范围。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::date::Date;
+/// use aurora_toolkit_core::calendar::lunar_calendar::{solar_to_lunar, LunarDate};
+///
+/// let lunar = solar_to_lunar(Date { year: 2021, month: 12, day: 1 });
+/// assert_eq!(
+///     lunar,
+///     Some(LunarDate { year: 2021, month: 10, day: 27, is_leap_month: false })
+/// );
+/// ```
+pub fn solar_to_lunar(solar: Date) -> Option<LunarDate> {
+    // 1. 先把公历日期换算成相对基准日的天数偏移（1-based）
+    let mut off_set = solar_day_offset(solar)?;
+    let mut lunar_year = YEAR_START;
+    // 2. 逐年减去农历年的总天数，定位目标日期所属的农历年
+    for year in YEAR_START..=YEAR_END {
+        let day_of_year = lunar_days_in_year(year);
+        if day_of_year >= off_set {
+            lunar_year = year;
+            break;
+        }
+        off_set -= day_of_year;
+    }
+
+    let leap_month = lunar_leap_month(lunar_year);
+
+    // 3. 逐月减去月天数，定位所属的农历月；
+    //    有闰月的年份共 13 个月，闰月紧跟在同名的常规月之后
+    let mut month_of_year = 1;
+    let month_total = if leap_month == 0 { 12u8 } else { 13u8 };
+    for month in 1..=month_total {
+        month_of_year = month;
+        let days = if leap_month == 0 || month <= leap_month {
+            // 无农闰月，或者还没到闰月
+            lunar_days_in_month(lunar_year, month)
+        } else if month == (leap_month + 1) {
+            lunar_leap_month_days(lunar_year)
+        } else {
+            lunar_days_in_month(lunar_year, month - 1)
+        };
+        if days >= off_set {
+            break;
+        }
+        off_set -= days;
+    }
+
+    // 4. 把“该年的第几个月”换算成真实的农历月份和闰月标记：
+    //    第 leap_month + 1 个月是闰月（月份取 leap_month），
+    //    再往后的常规月需要把月份减 1
+    let (is_leap, month_of_year) = if leap_month != 0 {
+        if month_of_year == (leap_month + 1) {
+            (true, month_of_year - 1)
+        } else if month_of_year > (leap_month + 1) {
+            (false, month_of_year - 1)
+        } else {
+            (false, month_of_year)
+        }
+    } else {
+        (false, month_of_year)
+    };
+
+    // 5. 此时 off_set 即该月内的第几天
+    let x = LunarDate {
+        year: lunar_year,
+        month: month_of_year,
+        day: off_set as u8,
+        is_leap_month: is_leap,
+    };
+    Some(x)
+}
+
+/// 计算农历日期相对基准日 1900-01-30 的天数偏移。
+///
+/// 农历 1900 年正月初一（公历 1900-01-31）对应偏移量 1，此后逐日递增；
+/// 对同一个日期，本函数的返回值与 [`solar_day_offset`] 一致。
+///
+/// # 返回值
+///
+/// - `Some(n)`：农历日期合法时相对基准日的天数偏移；
+/// - `None`：年份不在 `YEAR_START..=YEAR_END` 范围内、月份不在 1–12 范围内、
+///   日期不在该农历月实际天数内，或者 `is_leap_month` 为 `true` 但该月不是
+///   对应年份的闰月。
+fn lunar_day_offset(lunar: LunarDate) -> Option<u32> {
+    if lunar.year < YEAR_START || lunar.year > YEAR_END {
+        return None;
+    }
+    if !(1..=12).contains(&lunar.month) {
+        return None;
+    }
+
+    let leap_month = lunar_leap_month(lunar.year);
+    if lunar.is_leap_month && leap_month != lunar.month {
+        return None;
+    }
+    let days_in_month = if lunar.is_leap_month {
+        lunar_leap_month_days(lunar.year)
+    } else {
+        lunar_days_in_month(lunar.year, lunar.month)
+    };
+    if lunar.day == 0 || lunar.day as u32 > days_in_month {
+        return None;
+    }
+
+    let mut off_set = 0u32;
+    for year in YEAR_START..lunar.year {
+        off_set += lunar_days_in_year(year);
+    }
+
+    for month in 1..lunar.month {
+        off_set += lunar_days_in_month(lunar.year, month);
+    }
+
+    if leap_month > 0 {
+        if leap_month < lunar.month {
+            off_set += lunar_leap_month_days(lunar.year);
+        } else if leap_month == lunar.month && lunar.is_leap_month {
+            off_set += lunar_days_in_month(lunar.year, lunar.month);
+        }
+    }
+
+    off_set += lunar.day as u32;
+    Some(off_set)
+}
+
+/// 将农历日期转换为公历日期。
+///
+/// 支持的农历年份范围为 1900–2100；输入的月份、日期以及闰月标记必须对应
+/// 一个真实存在的农历日期，换算后的公历日期也不能晚于 2100-12-31。
+///
+/// # 参数
+///
+/// - `lunar`：要转换的农历日期。
+///
+/// # 返回值
+///
+/// - `Some(Date)`：转换成功；
+/// - `None`：农历日期非法，或者换算结果超出公历支持范围。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::date::Date;
+/// use aurora_toolkit_core::calendar::lunar_calendar::{lunar_to_solar, LunarDate};
+///
+/// let solar = lunar_to_solar(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false });
+/// assert_eq!(
+///     solar,
+///     Some(Date { year: 2024, month: 2, day: 10 })
+/// );
+///
+/// // 闰月日期也可以往返转换
+/// let solar = lunar_to_solar(LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true });
+/// assert_eq!(
+///     solar,
+///     Some(Date { year: 2023, month: 3, day: 22 })
+/// );
+/// ```
+pub fn lunar_to_solar(lunar: LunarDate) -> Option<Date> {
+    let off_set = lunar_day_offset(lunar)?;
+    let base_days = days_from_civil(BASE_DATE.year, BASE_DATE.month as u32, BASE_DATE.day as u32);
+
+    let (year, month, day) = civil_from_days(base_days + off_set as i64)?;
+    let solar = Date { year, month, day };
+
+    is_valid_solar(solar).then_some(solar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::date::Date;
+
+    fn solar(year: i32, month: u8, day: u8) -> Date {
+        Date { year, month, day }
+    }
+
+    fn lunar(year: i16, month: u8, day: u8, is_leap_month: bool) -> LunarDate {
+        LunarDate {
+            year,
+            month,
+            day,
+            is_leap_month,
+        }
+    }
+
+    fn assert_solar_to_lunar(solar_date: Date, expected: LunarDate) {
+        assert_eq!(
+            solar_to_lunar(solar_date),
+            Some(expected),
+            "{:04}-{:02}-{:02} 转换结果不符合预期",
+            solar_date.year,
+            solar_date.month,
+            solar_date.day
+        );
+    }
+
+    fn assert_lunar_to_solar(lunar_date: LunarDate, expected: Date) {
+        assert_eq!(
+            lunar_to_solar(lunar_date),
+            Some(expected),
+            "{:04}-{:02}-{:02}（闰月: {}）转换结果不符合预期",
+            lunar_date.year,
+            lunar_date.month,
+            lunar_date.day,
+            lunar_date.is_leap_month
+        );
+    }
+
+    #[test]
+    fn test_is_valid_solar() {
+        assert!(is_valid_solar(solar(1900, 1, 31)));
+        assert!(is_valid_solar(solar(2000, 2, 29)));
+        assert!(is_valid_solar(solar(2024, 2, 29)));
+        assert!(is_valid_solar(solar(2100, 12, 31)));
+
+        // 年份越界
+        assert!(!is_valid_solar(solar(1899, 12, 31)));
+        assert!(!is_valid_solar(solar(2101, 1, 1)));
+
+        // 月份越界
+        assert!(!is_valid_solar(solar(2024, 0, 1)));
+        assert!(!is_valid_solar(solar(2024, 13, 1)));
+
+        // 日期越界
+        assert!(!is_valid_solar(solar(2024, 1, 0)));
+        assert!(!is_valid_solar(solar(2024, 1, 32)));
+        assert!(!is_valid_solar(solar(2023, 2, 29)));
+        assert!(!is_valid_solar(solar(1900, 2, 29)));
+        assert!(!is_valid_solar(solar(2100, 2, 29)));
+        assert!(!is_valid_solar(solar(2024, 4, 31)));
+    }
+
+    #[test]
+    fn test_lunar_day_total() {
+        assert!(solar_day_offset(solar(1900, 1, 31)).is_some());
+        assert_eq!(
+            solar_day_offset(solar(1900, 2, 1)).unwrap()
+                - solar_day_offset(solar(1900, 1, 31)).unwrap(),
+            1
+        );
+        assert!(solar_day_offset(solar(2100, 12, 31)).is_some());
+
+        // 农历 1900 年正月初一（公历 1900-01-31）之前没有数据
+        for day in 1..=29 {
+            assert_eq!(solar_day_offset(solar(1900, 1, day)), None);
+        }
+
+        // 非法日期
+        assert_eq!(solar_day_offset(solar(1900, 2, 29)), None);
+        assert_eq!(solar_day_offset(solar(1899, 12, 31)), None);
+        assert_eq!(solar_day_offset(solar(2101, 1, 1)), None);
+        assert_eq!(solar_day_offset(solar(2024, 13, 1)), None);
+        assert_eq!(solar_day_offset(solar(2024, 1, 0)), None);
+    }
+
+    #[test]
+    fn test_lunar_leap_month() {
+        assert_eq!(lunar_leap_month(1900), 8);
+        assert_eq!(lunar_leap_month(2017), 6);
+        assert_eq!(lunar_leap_month(2020), 4);
+        assert_eq!(lunar_leap_month(2023), 2);
+        assert_eq!(lunar_leap_month(2024), 0);
+        assert_eq!(lunar_leap_month(2025), 6);
+        assert_eq!(lunar_leap_month(2033), 11);
+        assert_eq!(lunar_leap_month(2100), 0);
+    }
+
+    #[test]
+    fn test_lunar_leap_month_total() {
+        // 有闰月，闰月为 29 天
+        assert_eq!(lunar_leap_month_days(1900), 29);
+        assert_eq!(lunar_leap_month_days(2020), 29);
+        assert_eq!(lunar_leap_month_days(2023), 29);
+        assert_eq!(lunar_leap_month_days(2033), 29);
+
+        // 有闰月，闰月为 30 天
+        assert_eq!(lunar_leap_month_days(2017), 30);
+
+        // 没有闰月
+        assert_eq!(lunar_leap_month_days(2024), 0);
+        assert_eq!(lunar_leap_month_days(2100), 0);
+    }
+
+    #[test]
+    fn test_lunar_month_day_total() {
+        let year_2023 = [29, 30, 29, 30, 30, 29, 30, 30, 29, 30, 29, 30];
+        for (index, expected) in year_2023.iter().enumerate() {
+            assert_eq!(lunar_days_in_month(2023, (index + 1) as u8), *expected);
+        }
+
+        let year_2024 = [29, 30, 29, 29, 30, 29, 30, 30, 29, 30, 30, 29];
+        for (index, expected) in year_2024.iter().enumerate() {
+            assert_eq!(lunar_days_in_month(2024, (index + 1) as u8), *expected);
+        }
+
+        assert_eq!(lunar_days_in_month(1900, 1), 29);
+        assert_eq!(lunar_days_in_month(1900, 2), 30);
+        assert_eq!(lunar_days_in_month(2100, 1), 30);
+        assert_eq!(lunar_days_in_month(2100, 12), 29);
+    }
+
+    #[test]
+    fn test_lunar_year_day_total() {
+        assert_eq!(lunar_days_in_year(1900), 384);
+        assert_eq!(lunar_days_in_year(2017), 384);
+        assert_eq!(lunar_days_in_year(2020), 384);
+        assert_eq!(lunar_days_in_year(2023), 384);
+        assert_eq!(lunar_days_in_year(2024), 354);
+        assert_eq!(lunar_days_in_year(2025), 384);
+        assert_eq!(lunar_days_in_year(2100), 354);
+    }
+
+    #[test]
+    fn test_solar_to_lunar_known_dates() {
+        // 农历正月初一（春节）
+        assert_solar_to_lunar(solar(1900, 1, 31), lunar(1900, 1, 1, false));
+        assert_solar_to_lunar(solar(1950, 2, 17), lunar(1950, 1, 1, false));
+        assert_solar_to_lunar(solar(1984, 2, 2), lunar(1984, 1, 1, false));
+        assert_solar_to_lunar(solar(2000, 2, 5), lunar(2000, 1, 1, false));
+        assert_solar_to_lunar(solar(2020, 1, 25), lunar(2020, 1, 1, false));
+        assert_solar_to_lunar(solar(2023, 1, 22), lunar(2023, 1, 1, false));
+        assert_solar_to_lunar(solar(2024, 2, 10), lunar(2024, 1, 1, false));
+        assert_solar_to_lunar(solar(2025, 1, 29), lunar(2025, 1, 1, false));
+        assert_solar_to_lunar(solar(2033, 1, 31), lunar(2033, 1, 1, false));
+        assert_solar_to_lunar(solar(2049, 2, 2), lunar(2049, 1, 1, false));
+
+        // 普通日期
+        assert_solar_to_lunar(solar(1901, 1, 1), lunar(1900, 11, 11, false));
+        assert_solar_to_lunar(solar(2021, 12, 1), lunar(2021, 10, 27, false));
+        assert_solar_to_lunar(solar(2024, 2, 20), lunar(2024, 1, 11, false));
+        assert_solar_to_lunar(solar(2024, 6, 1), lunar(2024, 4, 25, false));
+        assert_solar_to_lunar(solar(2099, 12, 31), lunar(2099, 11, 20, false));
+        assert_solar_to_lunar(solar(2100, 1, 1), lunar(2099, 11, 21, false));
+    }
+
+    #[test]
+    fn test_solar_to_lunar_leap_month_start() {
+        assert_solar_to_lunar(solar(2017, 7, 23), lunar(2017, 6, 1, true));
+        assert_solar_to_lunar(solar(2020, 4, 23), lunar(2020, 4, 1, false));
+        assert_solar_to_lunar(solar(2020, 5, 23), lunar(2020, 4, 1, true));
+        assert_solar_to_lunar(solar(2023, 3, 22), lunar(2023, 2, 1, true));
+        assert_solar_to_lunar(solar(2023, 4, 1), lunar(2023, 2, 11, true));
+        assert_solar_to_lunar(solar(2023, 4, 20), lunar(2023, 3, 1, false));
+        assert_solar_to_lunar(solar(2033, 12, 31), lunar(2033, 11, 10, true));
+    }
+
+    #[test]
+    fn test_solar_to_lunar_lunar_month_last_day() {
+        // 农历每月的最后一天不能变成下个月 0 日
+        assert_solar_to_lunar(solar(1900, 2, 28), lunar(1900, 1, 29, false));
+        assert_solar_to_lunar(solar(2017, 7, 22), lunar(2017, 6, 29, false));
+        assert_solar_to_lunar(solar(2017, 8, 21), lunar(2017, 6, 30, true));
+        assert_solar_to_lunar(solar(2020, 6, 20), lunar(2020, 4, 29, true));
+        assert_solar_to_lunar(solar(2023, 3, 21), lunar(2023, 2, 30, false));
+        assert_solar_to_lunar(solar(2023, 4, 19), lunar(2023, 2, 29, true));
+        assert_solar_to_lunar(solar(2024, 2, 9), lunar(2023, 12, 30, false));
+        assert_solar_to_lunar(solar(2100, 2, 8), lunar(2099, 12, 30, false));
+        assert_solar_to_lunar(solar(2100, 12, 30), lunar(2100, 11, 30, false));
+    }
+
+    #[test]
+    fn test_solar_to_lunar_range_end() {
+        // 农历表最后一年 2100 年必须能够正常转换
+        assert_solar_to_lunar(solar(2100, 2, 9), lunar(2100, 1, 1, false));
+        assert_solar_to_lunar(solar(2100, 12, 31), lunar(2100, 12, 1, false));
+    }
+
+    #[test]
+    fn test_solar_to_lunar_base_date_boundary() {
+        // 1900-01-30 早于农历 1900 年正月初一（公历 1900-01-31），必须返回 None
+        assert_eq!(solar_to_lunar(solar(1900, 1, 30)), None);
+        assert_solar_to_lunar(solar(1900, 1, 31), lunar(1900, 1, 1, false));
+    }
+
+    #[test]
+    fn test_solar_to_lunar_invalid_input() {
+        // 年份越界
+        assert_eq!(solar_to_lunar(solar(1899, 12, 31)), None);
+        assert_eq!(solar_to_lunar(solar(2101, 1, 1)), None);
+
+        // 月份越界
+        assert_eq!(solar_to_lunar(solar(2024, 0, 1)), None);
+        assert_eq!(solar_to_lunar(solar(2024, 13, 1)), None);
+
+        // 日期越界
+        assert_eq!(solar_to_lunar(solar(2024, 1, 0)), None);
+        assert_eq!(solar_to_lunar(solar(2024, 1, 32)), None);
+        assert_eq!(solar_to_lunar(solar(2023, 2, 29)), None);
+        assert_eq!(solar_to_lunar(solar(1900, 2, 29)), None);
+        assert_eq!(solar_to_lunar(solar(2100, 2, 29)), None);
+        assert_eq!(solar_to_lunar(solar(2024, 4, 31)), None);
+
+        // 在农历数据表覆盖范围之前
+        assert_eq!(solar_to_lunar(solar(1900, 1, 1)), None);
+        assert_eq!(solar_to_lunar(solar(1900, 1, 29)), None);
+    }
+
+    #[test]
+    fn test_all_supported_dates_convert_to_valid_lunar_date() {
+        let mut checked = 0usize;
+        for year in 1900..=2100 {
+            for month in 1..=12u8 {
+                for day in 1..=days_in_solar_month(year, month) {
+                    // 起点为农历 1900 年正月初一对应的公历 1900-01-31
+                    if (year, month, day) < (1900, 1, 31) {
+                        continue;
+                    }
+                    let result = solar_to_lunar(solar(year, month, day))
+                        .unwrap_or_else(|| panic!("{year:04}-{month:02}-{day:02} 应能转换"));
+                    // 公历 year 年对应的农历年份只能是 year（春节后）或 year - 1（春节前）
+                    assert!(
+                        (i32::from(result.year) == year || i32::from(result.year) == year - 1)
+                            && (1..=12).contains(&result.month)
+                            && (1..=30).contains(&result.day),
+                        "{year:04}-{month:02}-{day:02} 的转换结果非法: {result:?}"
+                    );
+                    let round_trip = lunar_to_solar(result)
+                        .unwrap_or_else(|| panic!("{year:04}-{month:02}-{day:02} 无法转换回公历"));
+                    assert_eq!(
+                        round_trip,
+                        solar(year, month, day),
+                        "{year:04}-{month:02}-{day:02} 往返转换结果不一致"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        // 1900-01-31 至 2100-12-31 共 73384 天
+        assert_eq!(checked, 73384);
+    }
+
+    #[test]
+    fn test_lunar_day_offset() {
+        assert_eq!(lunar_day_offset(lunar(1900, 1, 1, false)), Some(1));
+        assert_eq!(lunar_day_offset(lunar(1900, 1, 2, false)), Some(2));
+        assert_eq!(lunar_day_offset(lunar(2024, 1, 1, false)), Some(45301));
+        assert_eq!(lunar_day_offset(lunar(2023, 2, 1, false)), Some(44946));
+        assert_eq!(lunar_day_offset(lunar(2023, 2, 1, true)), Some(44976));
+        assert_eq!(lunar_day_offset(lunar(2023, 3, 1, false)), Some(45005));
+        assert_eq!(lunar_day_offset(lunar(2017, 6, 1, true)), Some(42908));
+        assert_eq!(lunar_day_offset(lunar(2017, 6, 30, true)), Some(42937));
+        assert_eq!(lunar_day_offset(lunar(2020, 4, 1, true)), Some(43943));
+        assert_eq!(lunar_day_offset(lunar(2100, 12, 1, false)), Some(73384));
+
+        // 连续的农历日期，偏移量逐日递增 1
+        assert_eq!(
+            lunar_day_offset(lunar(2024, 1, 2, false)),
+            lunar_day_offset(lunar(2024, 1, 1, false)).map(|offset| offset + 1)
+        );
+        assert_eq!(
+            lunar_day_offset(lunar(2023, 2, 2, true)),
+            lunar_day_offset(lunar(2023, 2, 1, true)).map(|offset| offset + 1)
+        );
+
+        // 年、月、日越界
+        assert_eq!(lunar_day_offset(lunar(1899, 1, 1, false)), None);
+        assert_eq!(lunar_day_offset(lunar(2101, 1, 1, false)), None);
+        assert_eq!(lunar_day_offset(lunar(2024, 0, 1, false)), None);
+        assert_eq!(lunar_day_offset(lunar(2024, 13, 1, false)), None);
+        assert_eq!(lunar_day_offset(lunar(2024, 1, 0, false)), None);
+        assert_eq!(lunar_day_offset(lunar(2024, 1, 30, false)), None);
+        assert_eq!(lunar_day_offset(lunar(2023, 2, 30, true)), None);
+
+        // 闰月标记与年份不匹配
+        assert_eq!(lunar_day_offset(lunar(2024, 1, 1, true)), None);
+        assert_eq!(lunar_day_offset(lunar(2023, 3, 1, true)), None);
+    }
+
+    #[test]
+    fn test_lunar_to_solar_known_dates() {
+        assert_lunar_to_solar(lunar(1900, 1, 1, false), solar(1900, 1, 31));
+        assert_lunar_to_solar(lunar(1950, 1, 1, false), solar(1950, 2, 17));
+        assert_lunar_to_solar(lunar(1984, 1, 1, false), solar(1984, 2, 2));
+        assert_lunar_to_solar(lunar(2000, 1, 1, false), solar(2000, 2, 5));
+        assert_lunar_to_solar(lunar(2020, 1, 1, false), solar(2020, 1, 25));
+        assert_lunar_to_solar(lunar(2023, 1, 1, false), solar(2023, 1, 22));
+        assert_lunar_to_solar(lunar(2024, 1, 1, false), solar(2024, 2, 10));
+
+        assert_lunar_to_solar(lunar(1900, 11, 11, false), solar(1901, 1, 1));
+        assert_lunar_to_solar(lunar(2021, 10, 27, false), solar(2021, 12, 1));
+        assert_lunar_to_solar(lunar(2024, 1, 11, false), solar(2024, 2, 20));
+        assert_lunar_to_solar(lunar(2024, 4, 25, false), solar(2024, 6, 1));
+        assert_lunar_to_solar(lunar(2099, 11, 20, false), solar(2099, 12, 31));
+        assert_lunar_to_solar(lunar(2099, 11, 21, false), solar(2100, 1, 1));
+        assert_lunar_to_solar(lunar(2100, 1, 1, false), solar(2100, 2, 9));
+        assert_lunar_to_solar(lunar(2100, 11, 30, false), solar(2100, 12, 30));
+        assert_lunar_to_solar(lunar(2100, 12, 1, false), solar(2100, 12, 31));
+    }
+
+    #[test]
+    fn test_lunar_to_solar_leap_month() {
+        assert_lunar_to_solar(lunar(2017, 6, 1, true), solar(2017, 7, 23));
+        assert_lunar_to_solar(lunar(2017, 6, 30, true), solar(2017, 8, 21));
+        assert_lunar_to_solar(lunar(2017, 6, 29, false), solar(2017, 7, 22));
+
+        assert_lunar_to_solar(lunar(2020, 4, 1, false), solar(2020, 4, 23));
+        assert_lunar_to_solar(lunar(2020, 4, 1, true), solar(2020, 5, 23));
+        assert_lunar_to_solar(lunar(2020, 4, 29, true), solar(2020, 6, 20));
+        assert_lunar_to_solar(lunar(2020, 5, 1, false), solar(2020, 6, 21));
+
+        assert_lunar_to_solar(lunar(2023, 2, 1, false), solar(2023, 2, 20));
+        assert_lunar_to_solar(lunar(2023, 2, 1, true), solar(2023, 3, 22));
+        assert_lunar_to_solar(lunar(2023, 2, 11, true), solar(2023, 4, 1));
+        assert_lunar_to_solar(lunar(2023, 2, 29, true), solar(2023, 4, 19));
+        assert_lunar_to_solar(lunar(2023, 3, 1, false), solar(2023, 4, 20));
+
+        assert_lunar_to_solar(lunar(2033, 11, 10, true), solar(2033, 12, 31));
+    }
+
+    #[test]
+    fn test_lunar_to_solar_month_last_day() {
+        assert_lunar_to_solar(lunar(1900, 1, 29, false), solar(1900, 2, 28));
+        assert_lunar_to_solar(lunar(2023, 2, 30, false), solar(2023, 3, 21));
+        assert_lunar_to_solar(lunar(2023, 2, 29, true), solar(2023, 4, 19));
+        assert_lunar_to_solar(lunar(2023, 12, 30, false), solar(2024, 2, 9));
+        assert_lunar_to_solar(lunar(2099, 12, 30, false), solar(2100, 2, 8));
+        assert_lunar_to_solar(lunar(2100, 11, 30, false), solar(2100, 12, 30));
+        assert_lunar_to_solar(lunar(2100, 12, 1, false), solar(2100, 12, 31));
+    }
+
+    #[test]
+    fn test_lunar_to_solar_invalid_input() {
+        // 年份越界
+        assert_eq!(lunar_to_solar(lunar(1899, 1, 1, false)), None);
+        assert_eq!(lunar_to_solar(lunar(2101, 1, 1, false)), None);
+
+        // 月份越界
+        assert_eq!(lunar_to_solar(lunar(2024, 0, 1, false)), None);
+        assert_eq!(lunar_to_solar(lunar(2024, 13, 1, false)), None);
+
+        // 日期越界
+        assert_eq!(lunar_to_solar(lunar(2024, 1, 0, false)), None);
+        assert_eq!(lunar_to_solar(lunar(2024, 1, 30, false)), None);
+        assert_eq!(lunar_to_solar(lunar(2023, 2, 30, true)), None);
+
+        // 闰月标记与年份不匹配
+        assert_eq!(lunar_to_solar(lunar(2024, 1, 1, true)), None);
+        assert_eq!(lunar_to_solar(lunar(2023, 3, 1, true)), None);
+        assert_eq!(lunar_to_solar(lunar(2020, 5, 1, true)), None);
+
+        // 换算结果超出公历 2100-12-31
+        assert_eq!(lunar_to_solar(lunar(2100, 12, 2, false)), None);
+    }
+}
