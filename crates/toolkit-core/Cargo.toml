@@ -1,6 +1,6 @@
 [package]
 name = "aurora-toolkit-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Aurora Toolkit 核心工具库：定长二进制位图 BitMap 与基于 rust_decimal 的高精度 f64 运算"
 license = "MIT"
