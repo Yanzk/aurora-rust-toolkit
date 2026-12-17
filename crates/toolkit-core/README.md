@@ -72,12 +72,16 @@ assert_eq!(round(1.005, 2), Some(1.01));
   （农历，额外带 `is_leap_month` 表示是否为闰月）；
 - 换算函数：`solar_to_lunar(solar)` 返回 `Option<LunarDate>`，
   `lunar_to_solar(lunar)` 返回 `Option<Date>`；
+- 中文名称辅助函数：`lunar_day_cn_name(day)`、`lunar_month_cn_name(month)`、
+  `lunar_year_animal(year)`，分别返回农历日期、月份名称和十二生肖；
 - 支持范围：公历 1900-01-31（农历 1900 年正月初一）至 2100-12-31；
   日期非法、早于基准日或超出农历表范围时返回 `None`。
 
 ```rust
 use aurora_toolkit_core::calendar::date::Date;
-use aurora_toolkit_core::calendar::lunar_calendar::{solar_to_lunar, LunarDate};
+use aurora_toolkit_core::calendar::lunar_calendar::{
+    lunar_day_cn_name, lunar_month_cn_name, lunar_year_animal, solar_to_lunar, LunarDate,
+};
 
 let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 });
 assert_eq!(
@@ -91,6 +95,11 @@ assert_eq!(
     leap,
     Some(LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true })
 );
+
+// 农历日期、月份和生肖的中文名称
+assert_eq!(lunar_day_cn_name(1).as_deref(), Some("初一"));
+assert_eq!(lunar_month_cn_name(12).as_deref(), Some("十二月"));
+assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
 ```
 
 实现说明：

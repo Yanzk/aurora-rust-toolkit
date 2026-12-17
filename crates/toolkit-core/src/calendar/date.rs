@@ -208,7 +208,10 @@ mod tests {
         assert_eq!(date(i32::MIN, 1, 1).add_months(-1), None);
         assert_eq!(date(i32::MAX, 1, 1).add_months(i32::MAX), None);
         assert_eq!(date(i32::MIN, 1, 1).add_months(i32::MIN), None);
-        assert_eq!(date(i32::MIN, 12, 1).add_months(i32::MAX), Some(date(-1_968_526_677, 7, 1)));
+        assert_eq!(
+            date(i32::MIN, 12, 1).add_months(i32::MAX),
+            Some(date(-1_968_526_677, 7, 1))
+        );
     }
 
     #[test]

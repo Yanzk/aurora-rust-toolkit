@@ -5,7 +5,10 @@
 //! - [`Date`]：公历（阳历）日期；
 //! - [`LunarDate`]：农历（阴历）日期，包含闰月标记；
 //! - [`solar_to_lunar`]：公历转农历；
-//! - [`lunar_to_solar`]：农历转公历。
+//! - [`lunar_to_solar`]：农历转公历；
+//! - [`lunar_day_cn_name`]：农历日期转中文名称；
+//! - [`lunar_month_cn_name`]：农历月份转中文名称；
+//! - [`lunar_year_animal`]：农历年份转十二生肖。
 //!
 //! 公历转农历支持的输入范围为公历 1900-01-31（农历 1900 年正月初一）至
 //! 2100-12-31；农历转公历要求农历年份在 1900–2100 之间，且换算结果不能超出
@@ -94,6 +97,25 @@ const LUNAR_INFO: [u32; 201] = [
     0x0b273, 0x06930, 0x07337, 0x06aa0, 0x0ad50, 0x14b55, 0x04b60, 0x0a570, 0x054e4, 0x0d160,
     0x0e968, 0x0d520, 0x0daa0, 0x16aa6, 0x056d0, 0x04ae0, 0x0a9d4, 0x0a2d0, 0x0d150, 0x0f252,
     0x0d520,
+];
+const DAY_CN_FIRST: &[&str] = &["初", "十", "廿", "三"];
+const DAY_CN_LAST: &[&str] = &["十", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+const MONTH_CN: &[&str] = &[
+    "正月",
+    "二月",
+    "三月",
+    "四月",
+    "五月",
+    "六月",
+    "七月",
+    "八月",
+    "九月",
+    "十月",
+    "十一月",
+    "十二月",
+];
+const ANIMALS: &[&str] = &[
+    "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪",
 ];
 
 /// 计算农历偏移量时使用的基准日：公历 1900-01-30。
@@ -380,6 +402,75 @@ pub fn lunar_to_solar(lunar: LunarDate) -> Option<Date> {
     let solar = Date { year, month, day };
 
     is_valid_solar(solar).then_some(solar)
+}
+
+/// 将农历日期（1–30）转换为中文名称。
+///
+/// 返回“初一”“初二”……“初十”……“二十”……“三十”；日期不在 1–30 范围内时返回 `None`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::lunar_calendar::lunar_day_cn_name;
+///
+/// assert_eq!(lunar_day_cn_name(1).as_deref(), Some("初一"));
+/// assert_eq!(lunar_day_cn_name(15).as_deref(), Some("十五"));
+/// assert_eq!(lunar_day_cn_name(20).as_deref(), Some("二十"));
+/// assert_eq!(lunar_day_cn_name(0), None);
+/// ```
+pub fn lunar_day_cn_name(day: u8) -> Option<String> {
+    match day {
+        10 => Some("初十".to_string()),
+        20 => Some("二十".to_string()),
+        30 => Some("三十".to_string()),
+        1..=29 => Some(format!(
+            "{}{}",
+            DAY_CN_FIRST[(day / 10) as usize],
+            DAY_CN_LAST[(day % 10) as usize]
+        )),
+        _ => None,
+    }
+}
+
+/// 将农历月份（1–12）转换为中文名称。
+///
+/// 返回“正月”“二月”……“十二月”；月份不在 1–12 范围内时返回 `None`。
+/// 本函数只返回常规月份名称，不包含闰月前缀；闰月可结合
+/// [`LunarDate::is_leap_month`] 自行添加“闰”字。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::lunar_calendar::lunar_month_cn_name;
+///
+/// assert_eq!(lunar_month_cn_name(1).as_deref(), Some("正月"));
+/// assert_eq!(lunar_month_cn_name(12).as_deref(), Some("十二月"));
+/// assert_eq!(lunar_month_cn_name(13), None);
+/// ```
+pub fn lunar_month_cn_name(month: u8) -> Option<String> {
+    match month {
+        1..=12 => Some(MONTH_CN[month as usize - 1].to_string()),
+        _ => None,
+    }
+}
+
+/// 返回农历年份对应的十二生肖。
+///
+/// 生肖按年份循环计算，支持任意 `i16` 年份。例如 1900 年、1984 年为鼠年，
+/// 2024 年为龙年。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::lunar_calendar::lunar_year_animal;
+///
+/// assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
+/// assert_eq!(lunar_year_animal(1984).as_deref(), Some("鼠"));
+/// ```
+pub fn lunar_year_animal(year: i16) -> Option<String> {
+    // 使用 i32 计算，避免 i16::MIN - 4 溢出
+    let idx = (i32::from(year) - 4).rem_euclid(12) as usize;
+    Some(ANIMALS[idx].to_string())
 }
 
 #[cfg(test)]
@@ -757,5 +848,73 @@ mod tests {
 
         // 换算结果超出公历 2100-12-31
         assert_eq!(lunar_to_solar(lunar(2100, 12, 2, false)), None);
+    }
+
+    #[test]
+    fn test_lunar_day_cn_name() {
+        let expected = [
+            "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十", "十一",
+            "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十", "廿一", "廿二",
+            "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
+        ];
+        for day in 1..=30 {
+            assert_eq!(
+                lunar_day_cn_name(day).as_deref(),
+                Some(expected[(day - 1) as usize]),
+                "农历日期 {} 的中文名称不符合预期",
+                day
+            );
+        }
+        assert_eq!(lunar_day_cn_name(0), None);
+        assert_eq!(lunar_day_cn_name(31), None);
+        assert_eq!(lunar_day_cn_name(u8::MAX), None);
+    }
+
+    #[test]
+    fn test_lunar_month_cn_name() {
+        let expected = [
+            "正月",
+            "二月",
+            "三月",
+            "四月",
+            "五月",
+            "六月",
+            "七月",
+            "八月",
+            "九月",
+            "十月",
+            "十一月",
+            "十二月",
+        ];
+        for month in 1..=12 {
+            assert_eq!(
+                lunar_month_cn_name(month).as_deref(),
+                Some(expected[(month - 1) as usize]),
+                "农历月份 {} 的中文名称不符合预期",
+                month
+            );
+        }
+        assert_eq!(lunar_month_cn_name(0), None);
+        assert_eq!(lunar_month_cn_name(13), None);
+        assert_eq!(lunar_month_cn_name(u8::MAX), None);
+    }
+
+    #[test]
+    fn test_lunar_year_animal() {
+        let expected = [
+            "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪",
+        ];
+        for year in 1984..=1995 {
+            assert_eq!(
+                lunar_year_animal(year).as_deref(),
+                Some(expected[(year - 1984) as usize]),
+                "年份 {} 的生肖不符合预期",
+                year
+            );
+        }
+        assert_eq!(lunar_year_animal(1900).as_deref(), Some("鼠"));
+        assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
+        assert_eq!(lunar_year_animal(i16::MIN).as_deref(), Some("鼠"));
+        assert_eq!(lunar_year_animal(i16::MAX).as_deref(), Some("兔"));
     }
 }
