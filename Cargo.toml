@@ -8,7 +8,8 @@ aurora-toolkit-core.workspace = true
 
 [workspace]
 members = [
-    "crates/toolkit-core"
+    "crates/toolkit-core",
+    "crates/toolkit-core-ffi"
 ]
 
 [workspace.dependencies]

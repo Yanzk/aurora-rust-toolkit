@@ -3,6 +3,7 @@
 | 路径               | package name        | 描述       |
 |--------------------|---------------------|------------|
 | crates/toolkit-core | aurora-toolkit-core | 核心工具包 |
+| crates/toolkit-core-ffi | aurora-toolkit-core-ffi | 供 Java FFM 调用的 C ABI 动态库（不发布到 crates.io） |
 
 # 工具包内有人
 

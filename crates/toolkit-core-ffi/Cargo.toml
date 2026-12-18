@@ -1,0 +1,15 @@
+[package]
+name = "aurora-toolkit-core-ffi"
+version = "0.1.0"
+edition = "2024"
+description = "Java FFM 可调用的 aurora-toolkit-core C ABI 动态库"
+license = "MIT"
+repository = "https://cnb.cool/yanzhongkun/rust-toolkit"
+publish = false
+
+[lib]
+name = "aurora_toolkit_core_ffi"
+crate-type = ["cdylib"]
+
+[dependencies]
+aurora-toolkit-core.workspace = true
