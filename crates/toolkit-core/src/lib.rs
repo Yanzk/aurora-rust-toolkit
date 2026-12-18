@@ -63,10 +63,13 @@
 //!     .unwrap();
 //!
 //! let mut guard = snowflake.lock().unwrap();
-//! let id = guard.next_id().unwrap();
+//! let id: i64 = guard.next_id().unwrap();
 //! assert_eq!(Snowflake::parse_center_id(id), 1);
 //! assert_eq!(Snowflake::parse_worker_id(id), 2);
 //! ```
+//!
+//! 生成的 ID 为 `i64`（值域 `0..=i64::MAX`），可直接存入有符号 `BIGINT` 列；
+//! 通过 JSON 提供给 JavaScript 时应序列化为字符串。
 //!
 //! ## 精度与边界
 //!

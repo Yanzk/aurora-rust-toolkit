@@ -136,7 +136,8 @@ assert!(!is_placeholder("C02XL3ABJGH5"));
 ### `id::snowflake` — Snowflake 分布式 ID
 
 Twitter Snowflake 算法的 Rust 实现：生成 64 位、按时间有序且全局唯一的 ID。
-最高位恒为 0，因此生成的值可以安全地存入有符号 64 位整数（如 Java `long`、SQL `BIGINT`）。
+最高位恒为 0，生成接口返回 `i64`（值域 `0..=i64::MAX`），可以直接存入有符号 64 位
+整数（如 Java `long`、SQL `BIGINT`）。
 
 位布局（从高到低）：
 
@@ -147,7 +148,7 @@ Twitter Snowflake 算法的 Rust 实现：生成 64 位、按时间有序且全�
 - 默认 epoch 为 `2020-01-01 00:00:00 UTC`（`1577808000000` 毫秒），41 位毫秒差值可用约 69 年；
 - `center_id` 与 `worker_id` 各 5 位，取值范围 `0..=31`，组合成 10 位节点 ID（最多 1024 个节点）；
 - 每个节点每毫秒最多生成 4096 个 ID，同一毫秒内序列号自增，用完后自动等待下一毫秒；
-- `next_id() -> Result<u64, String>` 生成单个 ID，`next_ids(num) -> Result<Vec<u64>, String>`
+- `next_id() -> Result<i64, String>` 生成单个 ID，`next_ids(num) -> Result<Vec<i64>, String>`
   批量生成恰好 `num` 个严格递增的 ID（可跨毫秒；`num = 0` 返回空 `Vec` 且不推进状态）；
 - `parse_timestamp(&self, id)` 返回绝对 Unix 毫秒时间戳（依赖当前实例的 `epoch`）；
   `Snowflake::parse_center_id(id)`、`parse_worker_id(id)`、`parse_node_id(id)`、
@@ -194,6 +195,10 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
 - 部署时必须保证每个实例的 `(center_id, worker_id)` 与 `epoch` 组合唯一，
   否则可能生成重复 ID；
 - 修改 `epoch` 会使 ID 的时间含义与大小关系发生变化，已上线后不要随意修改。
+- 数据库列应使用 64 位有符号整数（MySQL / PostgreSQL / SQL Server 的 `BIGINT`、
+  SQLite 的 `INTEGER`），不要使用 32 位整数、浮点类型或整数位不足 19 位的 `DECIMAL`。
+  通过 JSON 提供给 JavaScript 时应以字符串传输 ID（`Number` 的安全整数上限为
+  `2^53 - 1`，无法精确表示大部分 Snowflake ID）。
 
 ### `calendar::lunar_calendar` — 农历日期计算
 

@@ -10,11 +10,22 @@
 //! - 41 位毫秒时间戳是相对于所配置 `epoch` 的差值（默认为 [`DEFAULT_EPOCH`]），可用约 69 年；
 //! - 5 位数据中心 ID 与 5 位机器 ID 合起来共 10 位节点 ID，最多支持 1024 个节点；
 //! - 12 位序列号表示同一节点在同一毫秒内最多生成 4096 个 ID；
-//! - 最高位为 0，因此生成的 ID 可以安全地存入有符号 64 位整数（如 Java 的 `long`）。
+//! - 最高位为 0，生成的 ID 以 `i64` 返回，值域为 `0..=i64::MAX`，可以直接存入
+//!   有符号 64 位整数（如 Java 的 `long`、SQL 的 `BIGINT`）。
 //!
 //! 通过 [`Snowflake::parse_timestamp`]、[`Snowflake::parse_center_id`]、
 //! [`Snowflake::parse_worker_id`] 和 [`Snowflake::parse_sequence`] 可以从 ID 中反解出
 //! 生成时间、数据中心 ID、机器 ID 与序列号。
+//!
+//! # 存储建议
+//!
+//! - 数据库列使用 64 位有符号整数（如 MySQL / PostgreSQL / SQL Server 的 `BIGINT`、
+//!   SQLite 的 `INTEGER`）。不要使用 32 位整数、浮点类型或整数位不足 19 位的
+//!   `DECIMAL`。
+//! - 整个 ID 最大是 19 位十进制数。通过 JSON 提供给 JavaScript 等只支持 IEEE 754
+//!   双精度浮点数的环境时，应以字符串传输 ID：这些环境中的 `Number` 无法精确表示
+//!   大部分 Snowflake ID（安全整数上限为 `2^53 - 1`）。本模块只负责生成 `i64`，
+//!   不决定序列化格式。
 //!
 //! # 示例
 //!
@@ -64,7 +75,7 @@ const WORKER_ID_BITS: u8 = 5;
 const NODE_ID_BITS: u8 = CENTER_ID_BITS + WORKER_ID_BITS;
 
 /// 节点 ID 的掩码（10 位）。
-const NODE_ID_MASK: u64 = (1 << NODE_ID_BITS) - 1;
+const NODE_ID_MASK: i64 = (1 << NODE_ID_BITS) - 1;
 
 /// 数据中心 ID 的最大值。
 const MAX_CENTER_ID: u16 = (1 << CENTER_ID_BITS) - 1;
@@ -88,7 +99,7 @@ const TIMESTAMP_LEFT_SHIFT: u8 = SEQUENCE_BITS + NODE_ID_BITS;
 const TIMESTAMP_BITS: u8 = 41;
 
 /// 时间戳差值的掩码（41 位）。
-const TIMESTAMP_MASK: u64 = (1 << TIMESTAMP_BITS) - 1;
+const TIMESTAMP_MASK: i64 = (1 << TIMESTAMP_BITS) - 1;
 
 /// 序列号掩码，用于限定序列号最大值为 4095。
 const SEQUENCE_MASK: u16 = (1 << SEQUENCE_BITS) - 1;
@@ -195,31 +206,40 @@ impl Snowflake {
     }
 
     /// 计算时间戳相对 `epoch` 的毫秒差值，并校验它能放入 41 位。
-    fn timestamp_delta(&self, timestamp: u64) -> Result<u64, String> {
+    ///
+    /// 校验通过后差值一定能放入 `i64`，因此以 `i64` 返回，供拼装 ID 的位运算使用。
+    fn timestamp_delta(&self, timestamp: u64) -> Result<i64, String> {
         let delta = timestamp.checked_sub(self.init_epoch).ok_or_else(|| {
             format!(
                 "timestamp {timestamp} is before the epoch {}",
                 self.init_epoch
             )
         })?;
-        if delta > TIMESTAMP_MASK {
+        if delta > TIMESTAMP_MASK as u64 {
             return Err(format!(
                 "timestamp {timestamp} exceeds the 41-bit range after epoch {}",
                 self.init_epoch
             ));
         }
-        Ok(delta)
+        Ok(delta as i64)
     }
 
     /// 把时间戳差值、节点 ID 与序列号拼装成 64 位 ID。
-    fn compose_id(&self, timestamp: u64, sequence: u16) -> Result<u64, String> {
+    ///
+    /// 41 位时间戳差值、10 位节点 ID 与 12 位序列号共占 63 位，最高位恒为 0，
+    /// 因此拼装结果一定能放入 `i64`。
+    fn compose_id(&self, timestamp: u64, sequence: u16) -> Result<i64, String> {
         let delta = self.timestamp_delta(timestamp)?;
-        Ok((delta << TIMESTAMP_LEFT_SHIFT)
-            | ((self.node_id as u64) << NODE_ID_SHIFT)
-            | (sequence & SEQUENCE_MASK) as u64)
+        let id = (delta << TIMESTAMP_LEFT_SHIFT)
+            | (i64::from(self.node_id) << NODE_ID_SHIFT)
+            | (i64::from(sequence) & i64::from(SEQUENCE_MASK));
+        debug_assert!(id >= 0, "Snowflake ID must fit in i64");
+        Ok(id)
     }
 
     /// 生成下一个 Snowflake ID。
+    ///
+    /// 返回值为 `i64`，始终位于 `0..=i64::MAX`。
     ///
     /// 同一个实例连续生成的 ID 严格递增；同一毫秒内序列号自增，用完后自动等待下一毫秒。
     ///
@@ -228,7 +248,7 @@ impl Snowflake {
     /// - 系统时钟早于 `UNIX_EPOCH` 或读取失败；
     /// - 时钟回拨超过 `time_offset`；
     /// - 当前时间早于配置的 `epoch`，或相对 `epoch` 超过 41 位毫秒差值可表示的范围。
-    pub fn next_id(&mut self) -> Result<u64, String> {
+    pub fn next_id(&mut self) -> Result<i64, String> {
         let timestamp = self.next_timestamp()?;
         self.compose_id(timestamp, self.sequence)
     }
@@ -241,7 +261,7 @@ impl Snowflake {
     /// # 错误
     ///
     /// 错误条件与 [`Snowflake::next_id`] 相同。
-    pub fn next_ids(&mut self, num: usize) -> Result<Vec<u64>, String> {
+    pub fn next_ids(&mut self, num: usize) -> Result<Vec<i64>, String> {
         if num == 0 {
             return Ok(Vec::new());
         }
@@ -264,32 +284,42 @@ impl Snowflake {
     }
 
     /// 从 ID 中解析 5 位机器（worker）ID，取值范围 `0..=31`。
-    pub fn parse_worker_id(id: u64) -> u16 {
-        ((id >> NODE_ID_SHIFT) & MAX_WORKER_ID as u64) as u16
+    ///
+    /// `id` 必须是合法 Snowflake ID；本方法不做合法性校验。
+    pub fn parse_worker_id(id: i64) -> u16 {
+        ((id >> NODE_ID_SHIFT) & i64::from(MAX_WORKER_ID)) as u16
     }
 
     /// 从 ID 中解析 5 位数据中心 ID，取值范围 `0..=31`。
-    pub fn parse_center_id(id: u64) -> u16 {
-        ((id >> CENTER_ID_SHIFT) & MAX_CENTER_ID as u64) as u16
+    ///
+    /// `id` 必须是合法 Snowflake ID；本方法不做合法性校验。
+    pub fn parse_center_id(id: i64) -> u16 {
+        ((id >> CENTER_ID_SHIFT) & i64::from(MAX_CENTER_ID)) as u16
     }
 
     /// 从 ID 中解析 10 位节点 ID，取值范围 `0..=1023`。
     ///
     /// 节点 ID 由 `center_id << 5 | worker_id` 组成。
-    pub fn parse_node_id(id: u64) -> u16 {
+    ///
+    /// `id` 必须是合法 Snowflake ID；本方法不做合法性校验。
+    pub fn parse_node_id(id: i64) -> u16 {
         ((id >> NODE_ID_SHIFT) & NODE_ID_MASK) as u16
     }
 
     /// 从 ID 中解析生成时间（Unix 毫秒）。
     ///
     /// 结果基于当前实例的 `epoch`；如果 ID 由其他 `epoch` 的实例生成，解析结果会不同。
-    pub fn parse_timestamp(&self, id: u64) -> u64 {
-        ((id >> TIMESTAMP_LEFT_SHIFT) & TIMESTAMP_MASK) + self.init_epoch
+    ///
+    /// `id` 必须是合法 Snowflake ID；本方法不做合法性校验。
+    pub fn parse_timestamp(&self, id: i64) -> u64 {
+        (((id >> TIMESTAMP_LEFT_SHIFT) & TIMESTAMP_MASK) as u64) + self.init_epoch
     }
 
     /// 从 ID 中解析 12 位序列号，取值范围 `0..=4095`。
-    pub fn parse_sequence(id: u64) -> u16 {
-        (id & SEQUENCE_MASK as u64) as u16
+    ///
+    /// `id` 必须是合法 Snowflake ID；本方法不做合法性校验。
+    pub fn parse_sequence(id: i64) -> u16 {
+        (id & i64::from(SEQUENCE_MASK)) as u16
     }
 }
 
@@ -315,7 +345,7 @@ fn validate_epoch(epoch: u64, now: u64) -> Result<(), String> {
             "invalid epoch: {epoch} is later than the current timestamp {now}"
         ));
     }
-    if now - epoch > TIMESTAMP_MASK {
+    if now - epoch > TIMESTAMP_MASK as u64 {
         return Err(format!(
             "invalid epoch: the current timestamp is more than {TIMESTAMP_MASK} ms after epoch {epoch}"
         ));
@@ -557,9 +587,10 @@ mod tests {
     /// 验证 epoch 相对当前时间必须落在 41 位时间差窗口内。
     #[test]
     fn validates_epoch_window() {
+        let max_delta = TIMESTAMP_MASK as u64;
         assert!(validate_epoch(1_000, 1_000).is_ok());
-        assert!(validate_epoch(1_000, 1_000 + TIMESTAMP_MASK).is_ok());
-        assert!(validate_epoch(1_000, 1_000 + TIMESTAMP_MASK + 1).is_err());
+        assert!(validate_epoch(1_000, 1_000 + max_delta).is_ok());
+        assert!(validate_epoch(1_000, 1_000 + max_delta + 1).is_err());
         assert!(validate_epoch(1_001, 1_000).is_err());
 
         let now = Snowflake::now_millis().unwrap();
@@ -594,7 +625,7 @@ mod tests {
         let timestamp = DEFAULT_EPOCH + 0x1234;
         let id = snowflake.compose_id(timestamp, 0xABC).unwrap();
 
-        let expected = (0x1234_u64 << 22) | (((3_u64 << 5) | 2) << 12) | 0xABC;
+        let expected = (0x1234_i64 << 22) | (((3_i64 << 5) | 2) << 12) | 0xABC;
         assert_eq!(id, expected);
         assert_eq!(id >> 63, 0, "最高位必须为 0，ID 才能存入有符号 64 位整数");
         assert_eq!(Snowflake::parse_worker_id(id), 2);
@@ -627,24 +658,37 @@ mod tests {
     #[test]
     fn rejects_timestamps_outside_41_bit_range() {
         let snowflake = test_snowflake(0, 0);
+        let max_delta = TIMESTAMP_MASK as u64;
 
         assert!(snowflake.compose_id(snowflake.init_epoch - 1, 0).is_err());
         assert!(snowflake.compose_id(snowflake.init_epoch, 0).is_ok());
 
         let max_id = snowflake
-            .compose_id(snowflake.init_epoch + TIMESTAMP_MASK, 0)
+            .compose_id(snowflake.init_epoch + max_delta, 0)
             .unwrap();
         assert_eq!(
             snowflake.parse_timestamp(max_id),
-            snowflake.init_epoch + TIMESTAMP_MASK
+            snowflake.init_epoch + max_delta
         );
         assert_eq!(max_id >> 63, 0);
 
         assert!(
             snowflake
-                .compose_id(snowflake.init_epoch + TIMESTAMP_MASK + 1, 0)
+                .compose_id(snowflake.init_epoch + max_delta + 1, 0)
                 .is_err()
         );
+    }
+
+    /// 验证 63 位全为 1 的最大 ID 正好等于 `i64::MAX`，不会溢出或变成负数。
+    #[test]
+    fn max_id_equals_i64_max() {
+        let snowflake = test_snowflake(31, 31);
+        let max_delta = TIMESTAMP_MASK as u64;
+        let max_id = snowflake
+            .compose_id(snowflake.init_epoch + max_delta, SEQUENCE_MASK)
+            .unwrap();
+        assert_eq!(max_id, i64::MAX);
+        assert_eq!(max_id >> 63, 0);
     }
 
     /// 验证随机序列号的取值范围与稳定性。
@@ -727,7 +771,7 @@ mod tests {
     #[test]
     fn generates_strictly_increasing_unique_ids() {
         let mut snowflake = test_snowflake(1, 2);
-        let ids: Vec<u64> = (0..5000).map(|_| snowflake.next_id().unwrap()).collect();
+        let ids: Vec<i64> = (0..5000).map(|_| snowflake.next_id().unwrap()).collect();
 
         assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), ids.len());
@@ -774,7 +818,7 @@ mod tests {
         assert!(snowflake.next_ids(0).unwrap().is_empty());
         assert_eq!(snowflake.last_timestamp, 0, "生成 0 个 ID 不应推进状态");
 
-        let mut previous = 0_u64;
+        let mut previous = 0_i64;
         for count in [1_usize, 2, 10, 4096, 4097, 5000] {
             let ids = snowflake.next_ids(count).unwrap();
             assert_eq!(ids.len(), count);
