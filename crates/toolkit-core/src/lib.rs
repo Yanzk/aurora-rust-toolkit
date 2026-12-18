@@ -7,7 +7,8 @@
 //! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
-//! - [`id`]：标识工具，包含获取当前计算机系统 UUID 的 [`system_uuid`](id::system_uuid)
+//! - [`id`]：标识工具，包含获取系统 UUID 的 [`system_uuid`](id::system_uuid)、
+//!   按硬件来源获取整机、主板、机箱序列号的 [`machine_serial`](id::machine_serial)，
 //!   与 Snowflake 分布式 ID 生成器 [`snowflake`](id::snowflake)；
 //! - [`calendar`]：日历工具，包含通用公历日期
 //!   [`Date`](calendar::date::Date)、公历转农历

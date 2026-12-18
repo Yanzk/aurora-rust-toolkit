@@ -734,6 +734,39 @@ mod tests {
         assert!(ids.iter().all(|&id| id >> 63 == 0));
     }
 
+    /// 验证多个线程共享同一个 Mutex<Snowflake> 并发生成的 ID 不重复。
+    #[test]
+    fn shares_one_snowflake_across_threads_through_mutex() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let snowflake = Arc::new(SnowflakeBuilder::new().build().unwrap());
+        let thread_count = 8;
+        let batch_size = 500;
+        let barrier = Arc::new(Barrier::new(thread_count));
+        let handles: Vec<_> = (0..thread_count)
+            .map(|_| {
+                let snowflake = Arc::clone(&snowflake);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    let mut guard = snowflake.lock().unwrap();
+                    guard.next_ids(batch_size).unwrap()
+                })
+            })
+            .collect();
+
+        let mut ids = Vec::with_capacity(thread_count * batch_size);
+        for handle in handles {
+            ids.extend(handle.join().unwrap());
+        }
+
+        assert_eq!(ids.len(), thread_count * batch_size);
+        assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), ids.len());
+        ids.sort_unstable();
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
     /// 验证批量生成的数量、递增性，以及与单条生成共享同一状态。
     #[test]
     fn next_ids_returns_exactly_requested_count_in_order() {

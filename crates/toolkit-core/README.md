@@ -81,6 +81,58 @@ if let Some(uuid) = get_system_uuid() {
 }
 ```
 
+### `id::machine_serial` — 按硬件来源获取机器序列号
+
+按硬件来源提供三个明确接口，实现分别位于 `system.rs`、`board.rs`、`chassis.rs`，
+共享逻辑位于 `common.rs`。每个接口只查询对应来源，失败时不会回退到其他硬件或
+系统 UUID；虚拟化、容器或权限受限环境可能读不到值。
+
+- `get_system_serial() -> Result<String, Box<dyn Error>>`：整机/系统
+  （System / Product）序列号；
+- `get_board_serial() -> Result<String, Box<dyn Error>>`：主板（Baseboard）序列号；
+- `get_chassis_serial() -> Result<String, Box<dyn Error>>`：机箱
+  （Chassis / System Enclosure）序列号；
+- `is_placeholder(value: &str) -> bool`：判断空值、全 `0` / 全 `F`（可带分隔符）
+  以及 `Default string`、`To Be Filled By O.E.M.`、`Not Applicable`、
+  `No Serial Number` 等常见占位值。
+
+平台来源和回退顺序：
+
+| 接口 | Linux（sysfs → dmidecode） | Windows（PowerShell/CIM → wmic → 注册表） | macOS |
+| --- | --- | --- | --- |
+| 系统 | `product_serial` → `system-serial-number` | `Win32_ComputerSystemProduct.IdentifyingNumber` → `Win32_BIOS.SerialNumber` → `csproduct` / `bios` 字段 → `SystemSerialNumber` | `IOPlatformSerialNumber` → `system_profiler` 的 `Serial Number (system)` |
+| 主板 | `board_serial` → `baseboard-serial-number` | `Win32_BaseBoard.SerialNumber` → `baseboard` → `BaseBoardSerialNumber` | 不支持（返回错误） |
+| 机箱 | `chassis_serial` → `chassis-serial-number` | `Win32_SystemEnclosure.SerialNumber` → `systemenclosure` | 不支持（返回错误） |
+
+注意：
+
+- 不再提供 `get_machine_serial()` 的自动混合回退，也不会把 Linux 系统 UUID 当作
+  序列号返回；需要系统 UUID 请使用上文 `id::system_uuid` 接口；
+- macOS 的 `IOPlatformSerialNumber` 是整机/平台序列号，不是主板或机箱的独立序列号；
+- 返回值仅做 `trim`，不保证不同平台的格式或大小写一致；
+- 序列号可能被虚拟机克隆或固件修改，不是稳定唯一标识，也不应作为密码或安全凭证。
+
+```rust
+use aurora_toolkit_core::id::machine_serial::{
+    get_board_serial, get_chassis_serial, get_system_serial, is_placeholder,
+};
+
+for (name, result) in [
+    ("system", get_system_serial()),
+    ("board", get_board_serial()),
+    ("chassis", get_chassis_serial()),
+] {
+    match result {
+        Ok(serial) => println!("{name} serial: {serial}"),
+        Err(error) => eprintln!("{name} serial unavailable: {error}"),
+    }
+}
+
+assert!(is_placeholder("To Be Filled By O.E.M."));
+assert!(is_placeholder("Default string"));
+assert!(!is_placeholder("C02XL3ABJGH5"));
+```
+
 ### `id::snowflake` — Snowflake 分布式 ID
 
 Twitter Snowflake 算法的 Rust 实现：生成 64 位、按时间有序且全局唯一的 ID。
