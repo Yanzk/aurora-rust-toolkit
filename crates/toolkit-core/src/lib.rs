@@ -7,6 +7,7 @@
 //! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
+//! - [`id`]：系统标识，包含获取当前计算机系统 UUID 的 [`system_uuid`](id::system_uuid)；
 //! - [`calendar`]：日历工具，包含通用公历日期
 //!   [`Date`](calendar::date::Date)、公历转农历
 //!   [`solar_to_lunar`](calendar::lunar_calendar::solar_to_lunar) 与农历转公历
@@ -61,5 +62,6 @@
 #![warn(missing_docs)]
 
 pub mod calendar;
+pub mod id;
 pub mod map;
 pub mod number;

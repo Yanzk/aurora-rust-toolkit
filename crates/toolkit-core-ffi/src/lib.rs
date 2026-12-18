@@ -3,32 +3,25 @@
 //! 本 crate 只负责把 `aurora-toolkit-core` 的能力包装成可供 Java FFM（以及
 //! 其他支持 C ABI 的运行时）调用的动态库，不发布到 crates.io。
 //!
-//! 当前提供两个起始导出函数作为调用约定示例：
+//! 当前提供：
 //!
 //! - [`aurora_toolkit_ffi_version`]：返回 FFI 库版本号；
-//! - [`aurora_toolkit_double_add`]：对 `double_arith::add` 的 C ABI 包装。
+//! - [`aurora_toolkit_system_uuid`]：返回当前计算机的系统 UUID。
 //!
 //! 约定：
-//! - 返回值使用 [`AURORA_FFI_OK`] / [`AURORA_FFI_ERR_*`] 状态码；
-//! - 输出通过调用方提供的指针写入，调用前必须保证指针有效；
-//! - 指针参数为 `NULL` 时返回 [`AURORA_FFI_ERR_NULL_POINTER`]；
+//! - 返回的字符串指针指向进程生命周期内有效的只读静态内存，调用方无需释放；
+//! - 系统 UUID 不可用或边界捕获到 panic 时返回空指针；
 //! - 导出函数用 `catch_unwind` 避免 Rust panic 越过 FFI 边界。
 
 #![warn(missing_docs)]
 
-use std::ffi::c_char;
+use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-
-/// 操作成功。
-pub const AURORA_FFI_OK: i32 = 0;
-/// 参数不合法或底层操作返回 `None`。
-pub const AURORA_FFI_ERR_INVALID_ARGUMENT: i32 = 1;
-/// 调用方传入了空指针。
-pub const AURORA_FFI_ERR_NULL_POINTER: i32 = 2;
-/// 导出边界内部捕获到 panic。
-pub const AURORA_FFI_ERR_PANIC: i32 = 3;
+use std::ptr;
+use std::sync::OnceLock;
 
 const VERSION_CSTR: &str = concat!(env!("CARGO_PKG_VERSION"), "\0");
+static SYSTEM_UUID_CSTR: OnceLock<Option<CString>> = OnceLock::new();
 
 /// 返回 FFI 库版本号的静态 C 字符串。
 ///
@@ -38,29 +31,26 @@ pub extern "C" fn aurora_toolkit_ffi_version() -> *const c_char {
     VERSION_CSTR.as_ptr().cast()
 }
 
-/// 计算两个 `f64` 的精确和，结果写入 `out`。
+/// 返回当前计算机系统 UUID 的静态 C 字符串。
 ///
-/// 返回 [`AURORA_FFI_OK`] 时 `out` 的值有效；返回其他状态码时 `out`
-/// 不会被修改。`out` 不得为空指针。
+/// UUID 为小写、带连字符的 36 字符格式。返回值在首次调用时初始化，
+/// 指针指向进程生命周期内有效的只读静态内存，调用方不需要释放，也不能修改。
+///
+/// 系统 UUID 不可用（例如平台不支持、没有读取权限、缺少有效 UUID）或
+/// FFI 边界捕获到 panic 时返回空指针。
 #[unsafe(no_mangle)]
-pub extern "C" fn aurora_toolkit_double_add(a: f64, b: f64, out: *mut f64) -> i32 {
-    if out.is_null() {
-        return AURORA_FFI_ERR_NULL_POINTER;
-    }
-
-    match catch_unwind(AssertUnwindSafe(|| {
-        aurora_toolkit_core::number::double_arith::add(a, b)
-    })) {
-        Ok(Some(value)) => {
-            // SAFETY: out 已检查非空，调用方保证其指向可写的 f64。
-            unsafe {
-                *out = value;
-            }
-            AURORA_FFI_OK
-        }
-        Ok(None) => AURORA_FFI_ERR_INVALID_ARGUMENT,
-        Err(_) => AURORA_FFI_ERR_PANIC,
-    }
+pub extern "C" fn aurora_toolkit_system_uuid() -> *const c_char {
+    SYSTEM_UUID_CSTR
+        .get_or_init(|| {
+            catch_unwind(AssertUnwindSafe(|| {
+                aurora_toolkit_core::id::system_uuid::get_system_uuid()
+            }))
+            .ok()
+            .flatten()
+            .and_then(|uuid| CString::new(uuid).ok())
+        })
+        .as_ref()
+        .map_or(ptr::null(), |uuid| uuid.as_ptr())
 }
 
 #[cfg(test)]
@@ -80,24 +70,28 @@ mod tests {
     }
 
     #[test]
-    fn double_add_writes_result() {
-        let mut result = 0.0;
-        let status = aurora_toolkit_double_add(0.1, 0.2, &mut result);
-        assert_eq!(status, AURORA_FFI_OK);
-        assert!((result - 0.3).abs() < 1e-15);
-    }
+    fn system_uuid_returns_stable_c_string() {
+        let first = aurora_toolkit_system_uuid();
+        let second = aurora_toolkit_system_uuid();
+        assert_eq!(first, second);
 
-    #[test]
-    fn double_add_rejects_null_pointer() {
-        let status = aurora_toolkit_double_add(1.0, 2.0, std::ptr::null_mut());
-        assert_eq!(status, AURORA_FFI_ERR_NULL_POINTER);
-    }
+        if first.is_null() {
+            return;
+        }
 
-    #[test]
-    fn double_add_rejects_invalid_input() {
-        let mut result = 42.0;
-        let status = aurora_toolkit_double_add(f64::NAN, 1.0, &mut result);
-        assert_eq!(status, AURORA_FFI_ERR_INVALID_ARGUMENT);
-        assert_eq!(result, 42.0);
+        // SAFETY: 函数返回指向静态 NUL 结尾字符串的指针。
+        let uuid = unsafe { CStr::from_ptr(first) }
+            .to_str()
+            .expect("系统 UUID 应为 UTF-8");
+        assert_eq!(uuid.len(), 36);
+        assert_eq!(uuid, uuid.to_ascii_lowercase());
+        assert_eq!(
+            uuid.as_bytes().iter().filter(|byte| **byte == b'-').count(),
+            4
+        );
+        assert!(
+            uuid.bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+        );
     }
 }

@@ -62,6 +62,25 @@ assert_eq!(round(1.005, 2), Some(1.01));
 - 除 `power_f64` 外，所有函数返回 `Option<f64>`：入参为 `NaN` / `±∞`、超出 `Decimal` 范围、除数为 0 或结果溢出时返回 `None`；
 - `power_f64` 使用标准库 `f64::powf`，不是精确十进制运算。
 
+### `id::system_uuid` — 系统 UUID
+
+获取当前计算机固件中的系统 UUID，支持 Windows、Linux 和 macOS：
+
+- `get_system_uuid() -> Option<String>`，返回小写、带连字符的 36 字符 UUID；
+- Windows 通过 `GetSystemFirmwareTable` 读取原始 SMBIOS 表并解析 Type 1 结构；
+- Linux 优先读取 sysfs 的 `product_uuid`，失败时解析 `/sys/firmware/dmi/tables/DMI`；
+- macOS 从 IORegistry 的 `IOPlatformExpertDevice` 读取 `IOPlatformUUID`
+  （Apple Silicon 没有传统 SMBIOS 表，Intel Mac 上与 SMBIOS UUID 一致）；
+- 无读取权限、UUID 缺失或为全 0 / 全 F 占位值时返回 `None`。
+
+```rust
+use aurora_toolkit_core::id::system_uuid::get_system_uuid;
+
+if let Some(uuid) = get_system_uuid() {
+    println!("system uuid: {uuid}");
+}
+```
+
 ### `calendar::lunar_calendar` — 农历日期计算
 
 基于 1900–2100 年（共 201 年）农历数据表，提供公历日期到农历日期的换算。

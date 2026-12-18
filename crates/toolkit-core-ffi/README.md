@@ -9,16 +9,11 @@
 | 函数 | 说明 |
 |---|---|
 | `aurora_toolkit_ffi_version()` | 返回版本号静态 C 字符串，调用方无需释放 |
-| `aurora_toolkit_double_add(a, b, out)` | 精确计算 `a + b` 并写入 `*out` |
+| `aurora_toolkit_system_uuid()` | 返回系统 UUID 静态 C 字符串，失败时返回空指针 |
 
-状态码：
-
-| 值 | 常量 | 含义 |
-|---|---|---|
-| `0` | `AURORA_FFI_OK` | 成功 |
-| `1` | `AURORA_FFI_ERR_INVALID_ARGUMENT` | 参数无效或底层操作返回 `None` |
-| `2` | `AURORA_FFI_ERR_NULL_POINTER` | 传入空指针 |
-| `3` | `AURORA_FFI_ERR_PANIC` | FFI 边界捕获到 panic |
+返回的字符串指针指向进程生命周期内有效的只读静态内存，调用方不需要也不能释放。
+`aurora_toolkit_system_uuid()` 返回小写、36 字符的 UUID；当系统 UUID 不可用
+（平台不支持、无读取权限、缺少有效 UUID）或 FFI 边界捕获到 panic 时返回空指针。
 
 ## 目标平台与产物
 
