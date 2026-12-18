@@ -81,6 +81,68 @@ if let Some(uuid) = get_system_uuid() {
 }
 ```
 
+### `id::snowflake` — Snowflake 分布式 ID
+
+Twitter Snowflake 算法的 Rust 实现：生成 64 位、按时间有序且全局唯一的 ID。
+最高位恒为 0，因此生成的值可以安全地存入有符号 64 位整数（如 Java `long`、SQL `BIGINT`）。
+
+位布局（从高到低）：
+
+```text
+1 bit 未使用（0） | 41 bit 毫秒时间戳差值 | 5 bit 数据中心 ID | 5 bit 机器 ID | 12 bit 序列号
+```
+
+- 默认 epoch 为 `2020-01-01 00:00:00 UTC`（`1577808000000` 毫秒），41 位毫秒差值可用约 69 年；
+- `center_id` 与 `worker_id` 各 5 位，取值范围 `0..=31`，组合成 10 位节点 ID（最多 1024 个节点）；
+- 每个节点每毫秒最多生成 4096 个 ID，同一毫秒内序列号自增，用完后自动等待下一毫秒；
+- `next_id() -> Result<u64, String>` 生成单个 ID，`next_ids(num) -> Result<Vec<u64>, String>`
+  批量生成恰好 `num` 个严格递增的 ID（可跨毫秒；`num = 0` 返回空 `Vec` 且不推进状态）；
+- `parse_timestamp(&self, id)` 返回绝对 Unix 毫秒时间戳（依赖当前实例的 `epoch`）；
+  `Snowflake::parse_center_id(id)`、`parse_worker_id(id)`、`parse_node_id(id)`、
+  `parse_sequence(id)` 分别解析 5 位数据中心 ID、5 位机器 ID、10 位节点 ID 与 12 位序列号；
+- `SnowflakeBuilder` 支持链式配置 `center_id` / `worker_id` / `epoch` / `time_offset` /
+  `random_limit`，`build()` 返回 `Result<Mutex<Snowflake>, String>`，便于多线程共享；
+- `time_offset` 默认 2000 毫秒：范围内的时钟回拨会沿用上一次的时间戳并继续递增序列号，
+  超出范围则返回错误，避免生成重复 ID；
+- `random_limit` 默认 0（不随机）。设置为 2..=1023 后，新毫秒的起始序列号会在
+  `0..random_limit` 内取伪随机值，避免低频场景下 ID 总是偶数。上限 1023 是序列号区间
+  （4096 个值）的四分之一，随机起点最大为 1022，确保每个新毫秒至少还剩 3074 个
+  序列号用于连续分配，避免起点接近 4095 时该毫秒很快耗尽。起始序列号由时间戳确定性
+  派生且可预测，只用于打散奇偶性，**不是安全随机数**；
+- `build()` 会校验：`center_id` / `worker_id` 在 `0..=31`、`random_limit` 在 `0..=1023`，
+  且 `epoch` 不晚于当前时间、当前时间相对 `epoch` 不超过 41 位毫秒差值。
+
+```rust
+use aurora_toolkit_core::id::snowflake::{Snowflake, SnowflakeBuilder};
+
+let snowflake = SnowflakeBuilder::new()
+    .center_id(1)
+    .worker_id(2)
+    .build()
+    .unwrap();
+
+let mut sf = snowflake.lock().unwrap();
+let id = sf.next_id().unwrap();
+
+assert_eq!(Snowflake::parse_center_id(id), 1);
+assert_eq!(Snowflake::parse_worker_id(id), 2);
+assert_eq!(Snowflake::parse_node_id(id), (1 << 5) | 2);
+assert_eq!(Snowflake::parse_sequence(id), 0);
+assert!(sf.parse_timestamp(id) >= 1_577_808_000_000);
+
+let ids = sf.next_ids(10).unwrap();
+assert_eq!(ids.len(), 10);
+assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+```
+
+注意事项：
+
+- 同一实例的 `next_id` / `next_ids` 需要 `&mut self`，本身不做内部同步；
+  多线程请共享 `build()` 返回的 `Mutex<Snowflake>`，或自行加锁；
+- 部署时必须保证每个实例的 `(center_id, worker_id)` 与 `epoch` 组合唯一，
+  否则可能生成重复 ID；
+- 修改 `epoch` 会使 ID 的时间含义与大小关系发生变化，已上线后不要随意修改。
+
 ### `calendar::lunar_calendar` — 农历日期计算
 
 基于 1900–2100 年（共 201 年）农历数据表，提供公历日期到农历日期的换算。

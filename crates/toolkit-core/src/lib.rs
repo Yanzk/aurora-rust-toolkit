@@ -7,7 +7,8 @@
 //! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
-//! - [`id`]：系统标识，包含获取当前计算机系统 UUID 的 [`system_uuid`](id::system_uuid)；
+//! - [`id`]：标识工具，包含获取当前计算机系统 UUID 的 [`system_uuid`](id::system_uuid)
+//!   与 Snowflake 分布式 ID 生成器 [`snowflake`](id::snowflake)；
 //! - [`calendar`]：日历工具，包含通用公历日期
 //!   [`Date`](calendar::date::Date)、公历转农历
 //!   [`solar_to_lunar`](calendar::lunar_calendar::solar_to_lunar) 与农历转公历
@@ -47,6 +48,23 @@
 //! assert_eq!(add(0.1, 0.2), Some(0.3));
 //! assert_eq!(div(1.0, 3.0), Some(0.3333333333));
 //! assert_eq!(round(1.005, 2), Some(1.01));
+//! ```
+//!
+//! ### Snowflake 分布式 ID
+//!
+//! ```
+//! use aurora_toolkit_core::id::snowflake::{Snowflake, SnowflakeBuilder};
+//!
+//! let snowflake = SnowflakeBuilder::new()
+//!     .center_id(1)
+//!     .worker_id(2)
+//!     .build()
+//!     .unwrap();
+//!
+//! let mut guard = snowflake.lock().unwrap();
+//! let id = guard.next_id().unwrap();
+//! assert_eq!(Snowflake::parse_center_id(id), 1);
+//! assert_eq!(Snowflake::parse_worker_id(id), 2);
 //! ```
 //!
 //! ## 精度与边界
