@@ -13,6 +13,35 @@
 //!
 //! 函数返回的 UUID 统一为小写、带连字符的 36 字符格式。
 
+use std::fmt;
+
+/// 获取系统 UUID 时可能出现的错误。
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum SystemUuidError {
+    /// 当前操作系统不支持读取系统 UUID。
+    UnsupportedPlatform,
+    /// 无法从系统读取 UUID（例如没有读取权限、文件不存在、外部命令或系统 API 失败）。
+    Unavailable(String),
+    /// 已读取到内容，但其中没有有效的系统 UUID
+    /// （缺失、全 `0` / 全 `F` 占位值或格式非法）。
+    InvalidFormat,
+}
+
+impl fmt::Display for SystemUuidError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedPlatform => formatter.write_str("当前操作系统不支持获取系统 UUID"),
+            Self::Unavailable(reason) => write!(formatter, "无法读取系统 UUID：{reason}"),
+            Self::InvalidFormat => {
+                formatter.write_str("未能获取有效的系统 UUID（缺失、全 0 / 全 F 占位值或格式非法）")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SystemUuidError {}
+
 /// SMBIOS System Information（Type 1）的结构类型值。
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 const SMBIOS_SYSTEM_INFORMATION_TYPE: u8 = 1;
@@ -28,18 +57,20 @@ const SMBIOS_UUID_LENGTH: usize = 0x10;
 /// 返回值统一为小写、带连字符的标准 UUID 格式，例如
 /// `4c4c4544-0051-3410-8051-b4c04f4a3932`。
 ///
-/// 以下情况返回 `None`：
+/// # 错误
 ///
-/// - 当前平台无法读取系统 UUID（例如 Linux 下没有读取 DMI 文件的权限）；
-/// - SMBIOS 中没有 UUID，或 UUID 是全 `0` / 全 `F` 的无效占位值；
-/// - 读取到的 UUID 格式不合法。
+/// - [`SystemUuidError::UnsupportedPlatform`]：当前平台不支持读取系统 UUID；
+/// - [`SystemUuidError::Unavailable`]：无法读取系统 UUID（例如 Linux 下没有读取 DMI
+///   文件的权限，或 Windows / macOS 的系统 API、外部命令调用失败），包含具体原因；
+/// - [`SystemUuidError::InvalidFormat`]：读取到的内容中没有有效 UUID
+///   （UUID 缺失、为全 `0` / 全 `F` 的无效占位值或格式不合法）。
 ///
 /// # 平台说明
 ///
 /// - Windows：从固件 SMBIOS 表读取；
 /// - Linux：优先读取 sysfs 的 `product_uuid`，否则解析 DMI 原始表；
 /// - macOS：从 IORegistry 的 `IOPlatformExpertDevice` 读取 `IOPlatformUUID`。
-pub fn get_system_uuid() -> Option<String> {
+pub fn get_system_uuid() -> Result<String, SystemUuidError> {
     platform::get_system_uuid()
 }
 
@@ -173,36 +204,50 @@ fn skip_strings(table: &[u8], start: usize) -> Option<usize> {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{find_system_uuid_in_table, normalize_uuid};
+    use super::{SystemUuidError, find_system_uuid_in_table, normalize_uuid};
 
     /// 读取 Linux 的 DMI 系统 UUID。
     ///
     /// 优先从 sysfs 读取已格式化的 `product_uuid`，读取失败或内容非法时
     /// 再解析原始的 DMI 表。
-    pub(super) fn get_system_uuid() -> Option<String> {
+    pub(super) fn get_system_uuid() -> Result<String, SystemUuidError> {
         const UUID_PATHS: [&str; 2] = [
             "/sys/class/dmi/id/product_uuid",
             "/sys/devices/virtual/dmi/id/product_uuid",
         ];
 
         // 当前内核通常同时提供两个 sysfs 路径，依次尝试以兼容不同环境。
+        let mut invalid_value_found = false;
+        let mut sysfs_error = None;
         for path in UUID_PATHS {
-            if let Ok(value) = std::fs::read_to_string(path) {
-                if let Some(uuid) = normalize_uuid(&value) {
-                    return Some(uuid);
-                }
+            match std::fs::read_to_string(path) {
+                Ok(value) => match normalize_uuid(&value) {
+                    Some(uuid) => return Ok(uuid),
+                    None => invalid_value_found = true,
+                },
+                Err(error) => sysfs_error = Some(error),
             }
         }
 
         // sysfs 读取失败时，退回到原始 DMI 表并按 SMBIOS 结构解析。
-        let table = std::fs::read("/sys/firmware/dmi/tables/DMI").ok()?;
-        find_system_uuid_in_table(&table)
+        match std::fs::read("/sys/firmware/dmi/tables/DMI") {
+            Ok(table) => find_system_uuid_in_table(&table).ok_or(SystemUuidError::InvalidFormat),
+            Err(_) if invalid_value_found => Err(SystemUuidError::InvalidFormat),
+            Err(error) => {
+                let sysfs_reason = sysfs_error
+                    .map(|error| error.to_string())
+                    .unwrap_or_else(|| "未知错误".to_owned());
+                Err(SystemUuidError::Unavailable(format!(
+                    "读取 product_uuid 失败（{sysfs_reason}），读取 DMI 表失败（{error}）"
+                )))
+            }
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::find_system_uuid_in_table;
+    use super::{SystemUuidError, find_system_uuid_in_table};
 
     const RSMB: u32 = 0x5253_4D42;
     const RAW_SMBIOS_HEADER_LEN: usize = 8;
@@ -218,37 +263,56 @@ mod platform {
     }
 
     /// 通过 Windows 固件表 API 读取 SMBIOS 系统 UUID。
-    pub(super) fn get_system_uuid() -> Option<String> {
+    pub(super) fn get_system_uuid() -> Result<String, SystemUuidError> {
         // 第一次调用只查询所需缓冲区大小。
         // SAFETY: 传入空缓冲区时，该 API 仅返回所需缓冲区大小。
         let required = unsafe { GetSystemFirmwareTable(RSMB, 0, std::ptr::null_mut(), 0) };
         if required == 0 {
-            return None;
+            return Err(SystemUuidError::Unavailable(
+                "GetSystemFirmwareTable 无法获取 SMBIOS 表大小".to_owned(),
+            ));
         }
 
+        let buffer_len = usize::try_from(required).map_err(|_| {
+            SystemUuidError::Unavailable(format!("SMBIOS 表大小超出地址空间限制：{required}"))
+        })?;
+
         // 第二次调用把原始 SMBIOS 数据写入缓冲区。
-        let mut buffer = vec![0u8; usize::try_from(required).ok()?];
+        let mut buffer = vec![0u8; buffer_len];
         // SAFETY: buffer 有效且长度等于 required，API 的写入受 buffer_size 限制。
         let written = unsafe { GetSystemFirmwareTable(RSMB, 0, buffer.as_mut_ptr(), required) };
         if written == 0 {
-            return None;
+            return Err(SystemUuidError::Unavailable(
+                "GetSystemFirmwareTable 读取 SMBIOS 表失败".to_owned(),
+            ));
         }
 
-        let written = usize::try_from(written).ok()?;
+        let written = usize::try_from(written).map_err(|_| {
+            SystemUuidError::Unavailable(format!("SMBIOS 表实际大小超出地址空间限制：{written}"))
+        })?;
         if written < RAW_SMBIOS_HEADER_LEN || written > buffer.len() {
-            return None;
+            return Err(SystemUuidError::InvalidFormat);
         }
 
         // RawSMBIOSData 头共 8 字节，偏移 4..8 是后续 SMBIOS 表的长度。
-        let raw_length: [u8; 4] = buffer.get(4..8)?.try_into().ok()?;
-        let table_length = usize::try_from(u32::from_le_bytes(raw_length)).ok()?;
-        let table_end = RAW_SMBIOS_HEADER_LEN.checked_add(table_length)?;
+        let raw_length: [u8; 4] = buffer
+            .get(4..8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or(SystemUuidError::InvalidFormat)?;
+        let table_length = usize::try_from(u32::from_le_bytes(raw_length))
+            .map_err(|_| SystemUuidError::InvalidFormat)?;
+        let table_end = RAW_SMBIOS_HEADER_LEN
+            .checked_add(table_length)
+            .ok_or(SystemUuidError::InvalidFormat)?;
         if table_end > written {
-            return None;
+            return Err(SystemUuidError::InvalidFormat);
         }
 
         // 跳过 RawSMBIOSData 头，只把 SMBIOS 结构表交给通用解析器。
-        find_system_uuid_in_table(buffer.get(RAW_SMBIOS_HEADER_LEN..table_end)?)
+        let table = buffer
+            .get(RAW_SMBIOS_HEADER_LEN..table_end)
+            .ok_or(SystemUuidError::InvalidFormat)?;
+        find_system_uuid_in_table(table).ok_or(SystemUuidError::InvalidFormat)
     }
 }
 
@@ -256,24 +320,27 @@ mod platform {
 mod platform {
     use std::process::Command;
 
-    use super::normalize_uuid;
+    use super::{SystemUuidError, normalize_uuid};
 
     /// 通过 IOKit 的 `IOPlatformExpertDevice` 读取 macOS 系统 UUID。
     ///
     /// Apple Silicon 不提供传统 SMBIOS 表，系统 UUID 通过 `IOPlatformUUID`获取；
     /// Intel Mac 上该值与 SMBIOS UUID 一致。
-    pub(super) fn get_system_uuid() -> Option<String> {
-        // ioreg 的文本输出包含 IOPlatformUUID，命令执行失败时直接返回空。
+    pub(super) fn get_system_uuid() -> Result<String, SystemUuidError> {
+        // ioreg 的文本输出包含 IOPlatformUUID。
         let output = Command::new("ioreg")
             .args(["-rd1", "-c", "IOPlatformExpertDevice"])
             .output()
-            .ok()?;
+            .map_err(|error| SystemUuidError::Unavailable(format!("执行 ioreg 失败：{error}")))?;
         if !output.status.success() {
-            return None;
+            return Err(SystemUuidError::Unavailable(format!(
+                "ioreg 执行失败，退出状态：{}",
+                output.status
+            )));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        parse_ioreg_uuid(&stdout)
+        parse_ioreg_uuid(&stdout).ok_or(SystemUuidError::InvalidFormat)
     }
 
     /// 从 `ioreg` 的文本输出中提取 `IOPlatformUUID` 并规范化。
@@ -321,9 +388,11 @@ mod platform {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod platform {
+    use super::SystemUuidError;
+
     /// 不支持的平台无法获取系统 UUID。
-    pub(super) fn get_system_uuid() -> Option<String> {
-        None
+    pub(super) fn get_system_uuid() -> Result<String, SystemUuidError> {
+        Err(SystemUuidError::UnsupportedPlatform)
     }
 }
 
@@ -336,6 +405,28 @@ mod tests {
         0xD2, 0x01, 0x25, 0x3E, 0x48, 0xE6, 0x11, 0xE8, 0xBA, 0xD3, 0x70, 0x20, 0x84, 0x0F, 0x9D,
         0x47,
     ];
+
+    /// 验证错误类型实现了标准错误 trait，并为不同失败原因提供可读信息。
+    #[test]
+    fn formats_system_uuid_errors() {
+        fn assert_error<T: std::error::Error>() {}
+        assert_error::<SystemUuidError>();
+
+        assert_eq!(
+            SystemUuidError::UnsupportedPlatform.to_string(),
+            "当前操作系统不支持获取系统 UUID"
+        );
+        assert!(
+            SystemUuidError::Unavailable("权限不足".to_owned())
+                .to_string()
+                .contains("权限不足")
+        );
+        assert!(
+            SystemUuidError::InvalidFormat
+                .to_string()
+                .contains("占位值")
+        );
+    }
 
     /// 验证 UUID 文本的清理、大小写归一化和合法性检查。
     #[test]

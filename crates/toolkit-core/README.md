@@ -66,18 +66,24 @@ assert_eq!(round(1.005, 2), Some(1.01));
 
 获取当前计算机固件中的系统 UUID，支持 Windows、Linux 和 macOS：
 
-- `get_system_uuid() -> Option<String>`，返回小写、带连字符的 36 字符 UUID；
+- `get_system_uuid() -> Result<String, SystemUuidError>`，成功时返回小写、带连字符的
+  36 字符 UUID；
 - Windows 通过 `GetSystemFirmwareTable` 读取原始 SMBIOS 表并解析 Type 1 结构；
 - Linux 优先读取 sysfs 的 `product_uuid`，失败时解析 `/sys/firmware/dmi/tables/DMI`；
 - macOS 从 IORegistry 的 `IOPlatformExpertDevice` 读取 `IOPlatformUUID`
   （Apple Silicon 没有传统 SMBIOS 表，Intel Mac 上与 SMBIOS UUID 一致）；
-- 无读取权限、UUID 缺失或为全 0 / 全 F 占位值时返回 `None`。
+- 失败时返回 `SystemUuidError`：
+  - `UnsupportedPlatform`：当前平台不支持读取系统 UUID；
+  - `Unavailable(String)`：无法读取（无权限、文件不存在、外部命令或系统 API 失败等），
+    字符串中带有具体原因；
+  - `InvalidFormat`：已读取到内容，但 UUID 缺失、为全 0 / 全 F 占位值或格式非法。
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;
 
-if let Some(uuid) = get_system_uuid() {
-    println!("system uuid: {uuid}");
+match get_system_uuid() {
+    Ok(uuid) => println!("system uuid: {uuid}"),
+    Err(error) => eprintln!("无法获取系统 UUID：{error}"),
 }
 ```
 
