@@ -87,6 +87,16 @@ if let Some(uuid) = get_system_uuid() {
 共享逻辑位于 `common.rs`。每个接口只查询对应来源，失败时不会回退到其他硬件或
 系统 UUID；虚拟化、容器或权限受限环境可能读不到值。
 
+`SMBIOS` 序列号说明：
+
+| SMBIOS 类型 | 序列号字段| 标识对象 | 典型场景  |
+|---| ---|---|---|
+| Type 1 System Information | System Serial Number| 整机/产品实例  | 笔记本整机、塔式服务器的服务编号  |
+| Type 2 Baseboard Information| Board Serial Number| 主板、刀片或模块实例  | 刀片服务器里每块刀片的 SN   |
+| Type 3 Chassis Information| Chassis Serial Number| 机箱/机壳/机柜外壳实例  | 服务器机箱、刀片机框（enclosure）、塔式机箱   |
+
+
+方法说明：
 - `get_system_serial() -> Result<String, Box<dyn Error>>`：整机/系统
   （System / Product）序列号；
 - `get_board_serial() -> Result<String, Box<dyn Error>>`：主板（Baseboard）序列号；
@@ -106,8 +116,6 @@ if let Some(uuid) = get_system_uuid() {
 
 注意：
 
-- 不再提供 `get_machine_serial()` 的自动混合回退，也不会把 Linux 系统 UUID 当作
-  序列号返回；需要系统 UUID 请使用上文 `id::system_uuid` 接口；
 - macOS 的 `IOPlatformSerialNumber` 是整机/平台序列号，不是主板或机箱的独立序列号；
 - 返回值仅做 `trim`，不保证不同平台的格式或大小写一致；
 - 序列号可能被虚拟机克隆或固件修改，不是稳定唯一标识，也不应作为密码或安全凭证。
