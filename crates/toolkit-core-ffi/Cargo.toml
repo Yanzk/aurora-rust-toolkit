@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Java FFM 可调用的 aurora-toolkit-core C ABI 动态库"
 license = "MIT"
-repository = "https://cnb.cool/yanzhongkun/rust-toolkit"
+repository = "https://github.com/Yanzk/aurora-rust-toolkit"
 publish = false
 
 [lib]
