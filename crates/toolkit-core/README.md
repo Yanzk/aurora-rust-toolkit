@@ -285,9 +285,10 @@ assert_eq!(first_day.as_day_chinese().as_deref(), Some("初一"));
 - 查询节气日期：`solar_term::get_term_solar_date(year, term_index) -> Option<Date>`，
   `term_index` 取 1–24（小寒=1、大寒=2、立春=3、……、冬至=24）；
 - 查询节气月序：`solar_term::get_term_month(year, month, day) -> Option<u8>`，
-  以每个公历月的第一个节气为分界，返回 1–12 的节气月序（子月=1、丑月=2、寅月=3、……、亥月=12）；
+  以每个公历月的第一个节气（节）当天为分界，返回 1–12 的节气月序（子月=1、丑月=2、寅月=3、……、亥月=12），
+  不是公历或农历月份；只按日期分界，不区分交节的具体时刻；
 - 支持范围：公历 1900-01-01 至 3000-12-31；
-- 年份越界、日期非法或当天不是节气时返回 `None`。
+- 年份越界或日期非法时返回 `None`；`get_solar_term`、`get_solar_term_name` 在当天不是节气时也返回 `None`。
 
 ```rust
 use aurora_toolkit_core::calendar::date::Date;
@@ -326,8 +327,9 @@ assert_eq!(get_term_month(2024, 2, 4), Some(3));
 - 干支年：`year_ganzhi(year: i32) -> GanZhi`，按年份数字计算，支持任意 `i32` 年份，
   不处理立春/春节的日期边界；
 - 干支月：`month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
-  依据 1900–3000 年的节气日期表，以立春、惊蛰等节气为分界，并正确处理立春早于
-  农历春节的年份；年份越界或日期非法时返回 `None`；
+  依据 1900–3000 年的节气日期表，以立春、惊蛰等节气当天为分界，月干按该节气月所属
+  干支年的年干（以立春为界）用五虎遁推算，并正确处理立春早于农历春节的年份；
+  只按日期分界，不区分交节的具体时刻；年份越界或日期非法时返回 `None`；
 - 干支日：`day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
   以公元 1 年 1 月 1 日为基准，60 天一个周期；日期非法时返回 `None`；
 - 时辰：`hour_zhi(hour: u8) -> EarthlyBranch`（23:00–00:59 为子时），
