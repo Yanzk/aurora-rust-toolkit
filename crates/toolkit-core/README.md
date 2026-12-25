@@ -260,8 +260,10 @@ assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
 - `Time::from_millis_of_day(millis)` 把 `0..86_400_000` 的日内毫秒数转换为时刻，
   越界返回 `None`；
 - `Time::millis_of_day()` 返回从 `00:00:00.000` 起的毫秒数，字段非法时返回 `None`；
-- `Time::millis_until(other)` 返回 `other - self` 的毫秒差，字段非法时返回 `None`；
-  它只表示同一天内的时间差，不处理跨午夜；
+- `Time::millis_until(other)` 返回 `other - self` 的精确毫秒差（`Option<i128>`），
+  字段非法时返回 `None`；它只表示同一天内的时间差，不处理跨午夜；
+- `seconds_until(other)` / `minutes_until(other)` / `hours_until(other)` 将毫秒差
+  换算为完整单位，向零截断，不足一个单位的余数丢弃；
 - `Time::add_hours(hours)`、`Time::add_minutes(minutes)`、`Time::add_seconds(seconds)`
   和 `Time::add_millis(millis)` 在时刻上增加相应时长，进位后按 24 小时回绕；
   跨过的日期不会保留，例如 `23:30` 增加 1 小时得到 `00:30`；
@@ -274,6 +276,9 @@ let start = Time::from_hms(9, 30, 0).unwrap();
 let end = Time::from_hms_millis(10, 0, 0, 250).unwrap();
 assert_eq!(end.millis_of_day(), Some(36_000_250));
 assert_eq!(start.millis_until(end), Some(1_800_250));
+assert_eq!(start.seconds_until(end), Some(1_800));
+assert_eq!(start.minutes_until(end), Some(30));
+assert_eq!(start.hours_until(end), Some(0));
 assert_eq!(start.add_minutes(45).millis_of_day(), Some(36_900_000));
 assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
 ```
@@ -296,6 +301,10 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
   1582-10-15 的同一时刻加 1 小时，而不是 10-05；
 - `millis_until(other)` 返回 `other - self` 的精确毫秒差，考虑混合历的连续日数，
   非法输入返回 `None`；整个年份范围的结果用 `i128` 表示，避免 `i64` 溢出；
+- `seconds_until(other)` / `minutes_until(other)` / `hours_until(other)` /
+  `whole_days_until(other)` 将毫秒差换算为完整单位并向零截断；`whole_days_until`
+  按实际经过的 24 小时计数，不等于日期字段差（日期差请用
+  `date().days_until(...)`）；
 - 每个运算接口在输入非法、结果落入年份 0 或超出可表示范围时返回 `None`；
 - 派生的比较按日期后时刻排序，对合法日期时间等价于先后顺序；
 - 不处理时区、夏令时或闰秒，一天固定为 24 小时。
@@ -307,6 +316,10 @@ let start = DateTime::from_ymd_hms(2024, 2, 28, 23, 30, 0).unwrap();
 let next = start.add_hours(1).unwrap();
 assert_eq!(next, DateTime::from_ymd_hms(2024, 2, 29, 0, 30, 0).unwrap());
 assert_eq!(start.millis_until(next), Some(3_600_000));
+assert_eq!(start.seconds_until(next), Some(3_600));
+assert_eq!(start.minutes_until(next), Some(60));
+assert_eq!(start.hours_until(next), Some(1));
+assert_eq!(start.whole_days_until(next), Some(0));
 
 let before_reform = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
 assert_eq!(

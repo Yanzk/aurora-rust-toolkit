@@ -53,8 +53,8 @@ impl DateTime {
     /// 直接用日期和时刻构造 `DateTime`，不校验两个组成部分是否合法。
     ///
     /// 如需校验，可使用 [`DateTime::try_new`]，或在构造后调用
-    /// [`DateTime::is_valid`]。所有加减方法以及 [`DateTime::millis_until`] 都会
-    /// 拒绝非法的日期时间。
+    /// [`DateTime::is_valid`]。所有加减方法和时间差方法（例如
+    /// [`DateTime::millis_until`]）都会拒绝非法的日期时间。
     pub fn new(date: Date, time: Time) -> Self {
         Self { date, time }
     }
@@ -192,7 +192,8 @@ impl DateTime {
     /// 日期时间非法时返回 `None`。
     ///
     /// 整个 `i32` 年份范围内可跨越约 1.3 × 10²⁰ 毫秒，超过 `i64` 的上限，
-    /// 因此返回 [`i128`]。
+    /// 因此返回 [`i128`]。如果只需要完整秒、分钟、小时或整天，可使用
+    /// [`DateTime::seconds_until`] 等单位方法。
     pub fn millis_until(self, other: Self) -> Option<i128> {
         if !self.is_valid() || !other.is_valid() {
             return None;
@@ -202,6 +203,95 @@ impl DateTime {
         let time_millis =
             i128::from(other.time.millis_of_day()?) - i128::from(self.time.millis_of_day()?);
         days_millis.checked_add(time_millis)
+    }
+
+    /// 计算从当前日期时间到 `other` 的完整秒差。
+    ///
+    /// 先按 [`DateTime::millis_until`] 求精确毫秒差，再除以 1,000 并向零截断。
+    /// 正数表示 `other` 更晚，负数表示更早；不足一秒的余数被丢弃，例如
+    /// `1,999` 毫秒的正差返回 `1`，反向的 `-1,999` 毫秒返回 `-1`。任一日期
+    /// 时间非法时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let start = DateTime::from_ymd_hms(2024, 1, 1, 9, 30, 0).unwrap();
+    /// let end = DateTime::from_ymd_hms_millis(2024, 1, 1, 10, 0, 1, 999).unwrap();
+    /// assert_eq!(start.seconds_until(end), Some(1_801));
+    /// assert_eq!(end.seconds_until(start), Some(-1_801));
+    /// ```
+    pub fn seconds_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / MILLIS_PER_SECOND)
+    }
+
+    /// 计算从当前日期时间到 `other` 的完整分钟差。
+    ///
+    /// 先按 [`DateTime::millis_until`] 求精确毫秒差，再除以 60,000 并向零截断。
+    /// 正负号规则与 [`DateTime::seconds_until`] 相同，不足一分钟的余数被丢弃。
+    /// 任一日期时间非法时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let start = DateTime::from_ymd_hms(2024, 2, 28, 23, 30, 0).unwrap();
+    /// let end = DateTime::from_ymd_hms(2024, 2, 29, 0, 30, 59).unwrap();
+    /// assert_eq!(start.minutes_until(end), Some(60));
+    /// assert_eq!(end.minutes_until(start), Some(-60));
+    /// ```
+    pub fn minutes_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / MILLIS_PER_MINUTE)
+    }
+
+    /// 计算从当前日期时间到 `other` 的完整小时差。
+    ///
+    /// 先按 [`DateTime::millis_until`] 求精确毫秒差，再除以 3,600,000 并向零
+    /// 截断。正负号规则与 [`DateTime::seconds_until`] 相同，不足一小时的余数
+    /// 被丢弃。任一日期时间非法时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let start = DateTime::from_ymd_hms(2024, 1, 1, 23, 30, 0).unwrap();
+    /// let end = DateTime::from_ymd_hms_millis(2024, 1, 2, 2, 29, 59, 999).unwrap();
+    /// assert_eq!(start.hours_until(end), Some(2));
+    /// assert_eq!(end.hours_until(start), Some(-2));
+    /// ```
+    pub fn hours_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / MILLIS_PER_HOUR)
+    }
+
+    /// 计算从当前日期时间到 `other` 的完整 24 小时天数。
+    ///
+    /// 先按 [`DateTime::millis_until`] 求精确毫秒差，再除以 86,400,000 并向零
+    /// 截断。正负号规则与 [`DateTime::seconds_until`] 相同，不足一天的余数被
+    /// 丢弃。这里按实际经过的 24 小时计数，不等同于日期字段差
+    /// [`Date::days_until`]；需要两个日期相差的日历日数时请使用
+    /// `self.date().days_until(other.date())`。任一日期时间非法时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let start = DateTime::from_ymd_hms(2024, 1, 1, 12, 0, 0).unwrap();
+    /// let almost_two_days =
+    ///     DateTime::from_ymd_hms_millis(2024, 1, 3, 11, 59, 59, 999).unwrap();
+    /// let exactly_two_days = DateTime::from_ymd_hms(2024, 1, 3, 12, 0, 0).unwrap();
+    /// assert_eq!(start.whole_days_until(almost_two_days), Some(1));
+    /// assert_eq!(start.whole_days_until(exactly_two_days), Some(2));
+    /// ```
+    pub fn whole_days_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / MILLIS_PER_DAY)
     }
 
     /// 校验当前日期时间后，仅替换日期部分并将结果重新包装回 `DateTime`。
@@ -666,6 +756,130 @@ mod tests {
         for delta in [-86_400_001_i64, -1, 0, 1, 86_400_000] {
             let moved = start.add_millis(delta).unwrap();
             assert_eq!(start.millis_until(moved), Some(i128::from(delta)));
+        }
+    }
+
+    /// `seconds_until` 返回向零截断的完整秒差：1,999 毫秒的正反向分别为
+    /// 1 与 -1，不足一秒的差为 0；并覆盖跨午夜、改历跳日和全范围差值。
+    #[test]
+    fn test_seconds_until() {
+        let start = at(2024, 1, 1, 9, 30, 0, 0);
+        let end = at(2024, 1, 1, 10, 0, 1, 999);
+        assert_eq!(start.seconds_until(end), Some(1_801));
+        assert_eq!(end.seconds_until(start), Some(-1_801));
+        assert_eq!(start.seconds_until(start), Some(0));
+        assert_eq!(start.seconds_until(at(2024, 1, 1, 9, 30, 0, 999)), Some(0));
+        assert_eq!(at(2024, 1, 1, 9, 30, 0, 999).seconds_until(start), Some(0));
+        assert_eq!(start.seconds_until(at(2024, 1, 1, 9, 29, 58, 1)), Some(-1));
+        assert_eq!(
+            at(2024, 2, 28, 23, 59, 59, 999).seconds_until(at(2024, 2, 29, 0, 0, 1, 999)),
+            Some(2)
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 59, 999).seconds_until(at(1582, 10, 15, 0, 0, 1, 999)),
+            Some(2)
+        );
+        let first = at(i32::MIN, 1, 1, 0, 0, 0, 0);
+        let last = at(i32::MAX, 12, 31, 23, 59, 59, 999);
+        assert_eq!(
+            first.seconds_until(last),
+            Some(first.millis_until(last).unwrap() / MILLIS_PER_SECOND)
+        );
+    }
+
+    /// `minutes_until` 按 60,000 毫秒换算并向零截断：差 119,999 毫秒只算
+    /// 1 分钟，负差 -60,999 毫秒为 -1；闰日跨午夜与改历跳日均按真实经过时间。
+    #[test]
+    fn test_minutes_until() {
+        let start = at(2024, 2, 28, 23, 30, 0, 0);
+        assert_eq!(
+            start.minutes_until(at(2024, 2, 29, 0, 30, 59, 999)),
+            Some(60)
+        );
+        assert_eq!(
+            at(2024, 2, 29, 0, 30, 59, 999).minutes_until(start),
+            Some(-60)
+        );
+        assert_eq!(
+            start.minutes_until(at(2024, 2, 28, 23, 31, 59, 999)),
+            Some(1)
+        );
+        assert_eq!(
+            start.minutes_until(at(2024, 2, 28, 23, 30, 59, 999)),
+            Some(0)
+        );
+        assert_eq!(
+            start.minutes_until(at(2024, 2, 28, 23, 28, 59, 1)),
+            Some(-1)
+        );
+        assert_eq!(
+            at(1582, 10, 4, 0, 0, 0, 0).minutes_until(at(1582, 10, 15, 0, 0, 0, 0)),
+            Some(1_440)
+        );
+    }
+
+    /// `hours_until` 按 3,600,000 毫秒换算并向零截断：差 2 小时 59 分
+    /// 59 秒 999 毫秒只算 2 小时，反向为 -2 小时；跨午夜正好 3 小时为 3。
+    #[test]
+    fn test_hours_until() {
+        let start = at(2024, 1, 1, 23, 30, 0, 0);
+        let end = at(2024, 1, 2, 2, 29, 59, 999);
+        assert_eq!(start.hours_until(end), Some(2));
+        assert_eq!(end.hours_until(start), Some(-2));
+        assert_eq!(start.hours_until(at(2024, 1, 2, 2, 30, 0, 0)), Some(3));
+        assert_eq!(at(2024, 1, 2, 2, 30, 0, 0).hours_until(start), Some(-3));
+    }
+
+    /// `whole_days_until` 只计算完整的 24 小时：差 1 天 23 时 59 分
+    /// 59 秒 999 毫秒为 1 天，正好两天为 2；跨午夜不足一天为 0，改历时
+    /// 10-04 到 10-15 的真实一天为 1，与日期字段差一致。
+    #[test]
+    fn test_whole_days_until() {
+        let start = at(2024, 1, 1, 12, 0, 0, 0);
+        let almost_two_days = at(2024, 1, 3, 11, 59, 59, 999);
+        let two_days = at(2024, 1, 3, 12, 0, 0, 0);
+        assert_eq!(start.whole_days_until(almost_two_days), Some(1));
+        assert_eq!(almost_two_days.whole_days_until(start), Some(-1));
+        assert_eq!(start.whole_days_until(two_days), Some(2));
+        assert_eq!(two_days.whole_days_until(start), Some(-2));
+        assert_eq!(
+            at(2024, 1, 1, 23, 59, 59, 999).whole_days_until(at(2024, 1, 2, 0, 0, 0, 0)),
+            Some(0)
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 59, 999).whole_days_until(at(1582, 10, 15, 0, 0, 0, 0)),
+            Some(0)
+        );
+        assert_eq!(
+            at(1582, 10, 4, 0, 0, 0, 0).whole_days_until(at(1582, 10, 15, 0, 0, 0, 0)),
+            Some(1)
+        );
+        let first = at(i32::MIN, 1, 1, 0, 0, 0, 0);
+        let last = at(i32::MAX, 12, 31, 23, 59, 59, 999);
+        assert_eq!(
+            first.whole_days_until(last),
+            Some(first.millis_until(last).unwrap() / MILLIS_PER_DAY)
+        );
+    }
+
+    /// 新增的四个单位差方法在当前或 `other` 任一含非法日期或非法时刻时都返回
+    /// `None`，不会对非法日期时间给出截断后的差值。
+    #[test]
+    fn test_unit_until_invalid_input() {
+        let methods: [fn(DateTime, DateTime) -> Option<i128>; 4] = [
+            DateTime::seconds_until,
+            DateTime::minutes_until,
+            DateTime::hours_until,
+            DateTime::whole_days_until,
+        ];
+        let valid = at(2024, 1, 1, 0, 0, 0, 0);
+        let invalid_date = at(1582, 10, 10, 0, 0, 0, 0);
+        let invalid_time = at(2024, 1, 1, 24, 0, 0, 0);
+        for until in methods {
+            assert_eq!(until(invalid_date, valid), None);
+            assert_eq!(until(valid, invalid_date), None);
+            assert_eq!(until(invalid_time, valid), None);
+            assert_eq!(until(valid, invalid_time), None);
         }
     }
 }

@@ -194,7 +194,10 @@ impl Time {
     /// 两者均合法时，正数表示 `other` 在当前时刻之后，负数表示在之前，0 表示
     /// 两者相同；返回值范围为 `-86_399_999..=86_399_999`。本方法只表示同一天
     /// 内的差，不处理跨午夜，例如 `23:59:59.999` 到 `00:00:00.000` 的差是
-    /// 负数。任一时刻非法时返回 `None`。
+    /// 负数。返回值类型为 `i128`，与 [`DateTime::millis_until`] 保持一致。
+    /// 任一时刻非法时返回 `None`。
+    ///
+    /// [`DateTime::millis_until`]: crate::calendar::datetime::DateTime::millis_until
     ///
     /// # 示例
     ///
@@ -210,10 +213,74 @@ impl Time {
     /// let midnight = Time::from_millis_of_day(0).unwrap();
     /// assert_eq!(last.millis_until(midnight), Some(-86_399_999));
     /// ```
-    pub fn millis_until(self, other: Self) -> Option<i64> {
+    pub fn millis_until(self, other: Self) -> Option<i128> {
         let current = self.millis_of_day()?;
         let others = other.millis_of_day()?;
-        Some(i64::from(others) - i64::from(current))
+        Some(i128::from(others) - i128::from(current))
+    }
+
+    /// 计算从当前时刻到 `other` 的完整秒差，即 `other - self` 的毫秒差除以
+    /// 1,000 后向零截断。
+    ///
+    /// 正数表示 `other` 更晚，负数表示更早；不足一秒的余数被丢弃。例如
+    /// `1,999` 毫秒的正差返回 `1`，反向的 `-1,999` 毫秒返回 `-1`。任一时刻
+    /// 非法时返回 `None`。本方法只表示同一天内的差，不处理跨午夜。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let start = Time::from_hms_millis(9, 30, 0, 0).unwrap();
+    /// let end = Time::from_hms_millis(10, 0, 1, 999).unwrap();
+    /// assert_eq!(start.seconds_until(end), Some(1_801));
+    /// assert_eq!(end.seconds_until(start), Some(-1_801));
+    /// ```
+    pub fn seconds_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / i128::from(MILLIS_PER_SECOND))
+    }
+
+    /// 计算从当前时刻到 `other` 的完整分钟差，即 `other - self` 的毫秒差除以
+    /// 60,000 后向零截断。
+    ///
+    /// 不足一分钟的余数被丢弃，正负号规则与 [`Time::millis_until`] 相同。任一
+    /// 时刻非法时返回 `None`。本方法只表示同一天内的差，不处理跨午夜。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let start = Time::from_hms(9, 30, 0).unwrap();
+    /// let end = Time::from_hms(10, 30, 59).unwrap();
+    /// assert_eq!(start.minutes_until(end), Some(60));
+    /// assert_eq!(end.minutes_until(start), Some(-60));
+    /// ```
+    pub fn minutes_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / i128::from(MILLIS_PER_MINUTE))
+    }
+
+    /// 计算从当前时刻到 `other` 的完整小时差，即 `other - self` 的毫秒差除以
+    /// 3,600,000 后向零截断。
+    ///
+    /// 不足一小时的余数被丢弃，正负号规则与 [`Time::millis_until`] 相同。任一
+    /// 时刻非法时返回 `None`。本方法只表示同一天内的差，不处理跨午夜。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let start = Time::from_hms(9, 30, 0).unwrap();
+    /// let end = Time::from_hms(12, 29, 59).unwrap();
+    /// assert_eq!(start.hours_until(end), Some(2));
+    /// assert_eq!(end.hours_until(start), Some(-2));
+    /// ```
+    pub fn hours_until(self, other: Self) -> Option<i128> {
+        self.millis_until(other)
+            .map(|millis| millis / i128::from(MILLIS_PER_HOUR))
     }
 
     /// 在当前时刻上增加 `hours` 小时，超过 24 小时按一天回绕。
@@ -463,6 +530,62 @@ mod tests {
         assert_eq!(time(24, 0, 0, 0).millis_until(valid), None);
         assert_eq!(valid.millis_until(time(0, 60, 0, 0)), None);
         assert_eq!(time(0, 0, 60, 0).millis_until(time(0, 0, 0, 1_000)), None);
+    }
+
+    /// `seconds_until` 返回向零截断的完整秒差：1,999 毫秒的正反向分别为
+    /// 1 与 -1，不足一秒的差为 0；并覆盖日末的最大正差。
+    #[test]
+    fn test_seconds_until() {
+        let start = time(9, 30, 0, 0);
+        let end = time(10, 0, 1, 999);
+        assert_eq!(start.seconds_until(end), Some(1_801));
+        assert_eq!(end.seconds_until(start), Some(-1_801));
+        assert_eq!(start.seconds_until(start), Some(0));
+        assert_eq!(start.seconds_until(time(9, 30, 0, 999)), Some(0));
+        assert_eq!(time(9, 30, 0, 999).seconds_until(start), Some(0));
+        assert_eq!(start.seconds_until(time(9, 29, 58, 1)), Some(-1));
+        assert_eq!(
+            time(0, 0, 0, 0).seconds_until(time(23, 59, 59, 999)),
+            Some(86_399)
+        );
+    }
+
+    /// `minutes_until` 按 60,000 毫秒换算并向零截断：差 119,999 毫秒只算
+    /// 1 分钟，差 -60,999 毫秒为 -1 分钟，不足一分钟的差为 0。
+    #[test]
+    fn test_minutes_until() {
+        let start = time(9, 30, 0, 0);
+        assert_eq!(start.minutes_until(time(10, 30, 59, 999)), Some(60));
+        assert_eq!(time(10, 30, 59, 999).minutes_until(start), Some(-60));
+        assert_eq!(start.minutes_until(time(9, 31, 59, 999)), Some(1));
+        assert_eq!(start.minutes_until(time(9, 30, 59, 999)), Some(0));
+        assert_eq!(start.minutes_until(time(9, 28, 59, 1)), Some(-1));
+    }
+
+    /// `hours_until` 按 3,600,000 毫秒换算并向零截断：差 2 小时 59 分
+    /// 59 秒 999 毫秒只算 2 小时，反向为 -2 小时；正好 3 小时为 3。
+    #[test]
+    fn test_hours_until() {
+        let start = time(9, 30, 0, 0);
+        let end = time(12, 29, 59, 999);
+        assert_eq!(start.hours_until(end), Some(2));
+        assert_eq!(end.hours_until(start), Some(-2));
+        assert_eq!(start.hours_until(time(12, 30, 0, 0)), Some(3));
+        assert_eq!(time(12, 30, 0, 0).hours_until(start), Some(-3));
+    }
+
+    /// 新增的三个单位差方法在实际时刻或 `other` 任一非法时都返回 `None`，
+    /// 不产生截断后的错误结果。
+    #[test]
+    fn test_unit_until_invalid_input() {
+        let methods: [fn(Time, Time) -> Option<i128>; 3] =
+            [Time::seconds_until, Time::minutes_until, Time::hours_until];
+        let valid = time(12, 0, 0, 0);
+        for until in methods {
+            assert_eq!(until(time(24, 0, 0, 0), valid), None);
+            assert_eq!(until(valid, time(0, 60, 0, 0)), None);
+            assert_eq!(until(time(0, 0, 60, 0), time(0, 0, 0, 1_000)), None);
+        }
     }
 
     /// 增加小时只改变小时字段，分、秒、毫秒保持不变；覆盖 0 和 24 小时的
