@@ -12,7 +12,8 @@
 //!   与 Snowflake 分布式 ID 生成器 [`snowflake`](id::snowflake)；
 //! - [`calendar`]：日历工具，包含通用公历日期
 //!   [`Date`](calendar::date::Date)、一天内民用时刻
-//!   [`Time`](calendar::time::Time)、公历转农历
+//!   [`Time`](calendar::time::Time)、混合历日期时间
+//!   [`DateTime`](calendar::datetime::DateTime)、公历转农历
 //!   [`solar_to_lunar`](calendar::lunar_calendar::solar_to_lunar) 与农历转公历
 //!   [`lunar_to_solar`](calendar::lunar_calendar::lunar_to_solar)、二十四节气查询
 //!   [`SolarTerm`](calendar::solar_term::SolarTerm) 与

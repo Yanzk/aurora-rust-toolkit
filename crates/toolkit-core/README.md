@@ -258,6 +258,9 @@ assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
 - `Time::millis_of_day()` 返回从 `00:00:00.000` 起的毫秒数，字段非法时返回 `None`；
 - `Time::millis_until(other)` 返回 `other - self` 的毫秒差，字段非法时返回 `None`；
   它只表示同一天内的时间差，不处理跨午夜；
+- `Time::add_hours(hours)`、`Time::add_minutes(minutes)`、`Time::add_seconds(seconds)`
+  和 `Time::add_millis(millis)` 在时刻上增加相应时长，进位后按 24 小时回绕；
+  跨过的日期不会保留，例如 `23:30` 增加 1 小时得到 `00:30`；
 - 不处理时区、夏令时或闰秒，`second` 不接受 60。
 
 ```rust
@@ -267,7 +270,45 @@ let start = Time::from_hms(9, 30, 0).unwrap();
 let end = Time::from_hms_millis(10, 0, 0, 250).unwrap();
 assert_eq!(end.millis_of_day(), Some(36_000_250));
 assert_eq!(start.millis_until(end), Some(1_800_250));
+assert_eq!(start.add_minutes(45).millis_of_day(), Some(36_900_000));
 assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
+```
+
+### `calendar::datetime` — 混合历日期时间
+
+`calendar::datetime::DateTime` 把混合历 `Date` 与一天内的 `Time` 组合成一个不带
+时区的日期时间。日期部分沿用 `Date` 的儒略历/格里高利历规则；`is_valid()` 同时
+校验日期与时刻。
+
+- `DateTime::new(date, time)` 原样保存但不校验；`DateTime::try_new(date, time)`
+  校验两部分都合法后才构造；
+- `DateTime::from_ymd(year, month, day)` 构造当天 `00:00:00.000`；
+  `from_ymd_hms(...)` 按整秒构造，`from_ymd_hms_millis(...)` 完整构造到毫秒；
+- `date()` / `time()` 分别取得日期和时刻；
+- `add_days` / `add_weeks` / `add_months` / `add_years` 只移动日期部分并保留时刻，
+  规则与 `Date` 的对应方法一致（包括 1582 年改历空档和月末回退）；
+- `add_hours` / `add_minutes` / `add_seconds` / `add_millis` 接受有符号 `i64`，
+  沿时间线移动并在跨过午夜时自动进退位日期；1582-10-04 加 1 小时得到
+  1582-10-15 的同一时刻加 1 小时，而不是 10-05；
+- `millis_until(other)` 返回 `other - self` 的精确毫秒差，考虑混合历的连续日数，
+  非法输入返回 `None`；整个年份范围的结果用 `i128` 表示，避免 `i64` 溢出；
+- 每个运算接口在输入非法、结果落入年份 0 或超出可表示范围时返回 `None`；
+- 派生的比较按日期后时刻排序，对合法日期时间等价于先后顺序；
+- 不处理时区、夏令时或闰秒，一天固定为 24 小时。
+
+```rust
+use aurora_toolkit_core::calendar::datetime::DateTime;
+
+let start = DateTime::from_ymd_hms(2024, 2, 28, 23, 30, 0).unwrap();
+let next = start.add_hours(1).unwrap();
+assert_eq!(next, DateTime::from_ymd_hms(2024, 2, 29, 0, 30, 0).unwrap());
+assert_eq!(start.millis_until(next), Some(3_600_000));
+
+let before_reform = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
+assert_eq!(
+    before_reform.add_seconds(1),
+    Some(DateTime::from_ymd_hms(1582, 10, 15, 0, 0, 0).unwrap())
+);
 ```
 
 ### `calendar::lunar_calendar` — 农历日期计算

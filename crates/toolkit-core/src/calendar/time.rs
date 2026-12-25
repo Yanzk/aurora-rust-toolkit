@@ -215,6 +215,94 @@ impl Time {
         let others = other.millis_of_day()?;
         Some(i64::from(others) - i64::from(current))
     }
+
+    /// 在当前时刻上增加 `hours` 小时，超过 24 小时按一天回绕。
+    ///
+    /// 相当于把当前时刻换算为日内总毫秒数，加上对应时长后对一天取模；跨过的
+    /// 日期不会保留。例如 `23:30:00.000` 增加 1 小时得到 `00:30:00.000`。
+    /// 本方法不检查 [`Time::is_valid`]，非法字段也按数值参与计算。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let time = Time::from_hms(23, 30, 0).unwrap();
+    /// assert_eq!(time.add_hours(1), Time::from_hms(0, 30, 0).unwrap());
+    /// ```
+    pub fn add_hours(self, hours: u8) -> Self {
+        self.add_millis_within_day(u64::from(hours) * u64::from(MILLIS_PER_HOUR))
+    }
+
+    /// 在当前时刻上增加 `minutes` 分钟，进位到小时后按 24 小时回绕。
+    ///
+    /// 秒和毫秒保持不变，跨过的日期不会保留。例如 `23:59:30.123` 增加
+    /// 1 分钟得到 `00:00:30.123`。本方法不检查 [`Time::is_valid`]。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let time = Time::from_hms_millis(23, 59, 30, 123).unwrap();
+    /// assert_eq!(
+    ///     time.add_minutes(1),
+    ///     Time::from_hms_millis(0, 0, 30, 123).unwrap()
+    /// );
+    /// ```
+    pub fn add_minutes(self, minutes: u8) -> Self {
+        self.add_millis_within_day(u64::from(minutes) * u64::from(MILLIS_PER_MINUTE))
+    }
+
+    /// 在当前时刻上增加 `seconds` 秒，进位到分、时后按 24 小时回绕。
+    ///
+    /// 毫秒保持不变，跨过的日期不会保留。例如 `23:59:59.999` 增加 1 秒得到
+    /// `00:00:00.999`。本方法不检查 [`Time::is_valid`]。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let time = Time::from_hms_millis(23, 59, 59, 999).unwrap();
+    /// assert_eq!(
+    ///     time.add_seconds(1),
+    ///     Time::from_hms_millis(0, 0, 0, 999).unwrap()
+    /// );
+    /// ```
+    pub fn add_seconds(self, seconds: u8) -> Self {
+        self.add_millis_within_day(u64::from(seconds) * u64::from(MILLIS_PER_SECOND))
+    }
+
+    /// 在当前时刻上增加 `millis` 毫秒，进位到秒、分、时后按 24 小时回绕。
+    ///
+    /// 跨过的日期不会保留。例如 `23:59:59.999` 增加 1 毫秒得到
+    /// `00:00:00.000`。本方法不检查 [`Time::is_valid`]。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let time = Time::from_hms_millis(23, 59, 59, 999).unwrap();
+    /// assert_eq!(
+    ///     time.add_millis(1),
+    ///     Time::from_hms_millis(0, 0, 0, 0).unwrap()
+    /// );
+    /// ```
+    pub fn add_millis(self, millis: u16) -> Self {
+        self.add_millis_within_day(u64::from(millis))
+    }
+
+    /// 把当前字段按数值换算为日内总毫秒数，加上 `delta_millis` 后对一天取模。
+    fn add_millis_within_day(self, delta_millis: u64) -> Self {
+        let current = u64::from(self.hour) * u64::from(MILLIS_PER_HOUR)
+            + u64::from(self.minute) * u64::from(MILLIS_PER_MINUTE)
+            + u64::from(self.second) * u64::from(MILLIS_PER_SECOND)
+            + u64::from(self.millisecond);
+        let wrapped = (current + delta_millis) % u64::from(MILLIS_PER_DAY);
+        Self::from_millis_of_day(wrapped as u32).expect("对一天取模后的毫秒数必然小于一天")
+    }
 }
 
 #[cfg(test)]
@@ -375,5 +463,62 @@ mod tests {
         assert_eq!(time(24, 0, 0, 0).millis_until(valid), None);
         assert_eq!(valid.millis_until(time(0, 60, 0, 0)), None);
         assert_eq!(time(0, 0, 60, 0).millis_until(time(0, 0, 0, 1_000)), None);
+    }
+
+    /// 增加小时只改变小时字段，分、秒、毫秒保持不变；覆盖 0 和 24 小时的
+    /// 恒等结果、跨午夜回绕，以及最大 `u8` 增量不会发生溢出。
+    #[test]
+    fn test_add_hours() {
+        let base = time(10, 20, 30, 400);
+        assert_eq!(base.add_hours(0), base);
+        assert_eq!(base.add_hours(2), time(12, 20, 30, 400));
+        assert_eq!(time(0, 0, 0, 0).add_hours(24), time(0, 0, 0, 0));
+        assert_eq!(time(23, 30, 0, 0).add_hours(1), time(0, 30, 0, 0));
+        assert_eq!(time(23, 59, 59, 999).add_hours(255), time(14, 59, 59, 999));
+        assert_eq!(time(23, 59, 59, 999).add_hours(48), time(23, 59, 59, 999));
+    }
+
+    /// 增加分钟把进位带到小时并按 24 小时回绕，秒和毫秒保持不变；覆盖不跨时、
+    /// 跨时、跨午夜，以及最大 `u8` 增量跨越多个小时的情况。
+    #[test]
+    fn test_add_minutes() {
+        let base = time(10, 20, 30, 400);
+        assert_eq!(base.add_minutes(0), base);
+        assert_eq!(base.add_minutes(15), time(10, 35, 30, 400));
+        assert_eq!(base.add_minutes(255), time(14, 35, 30, 400));
+        assert_eq!(time(23, 59, 30, 400).add_minutes(1), time(0, 0, 30, 400));
+        assert_eq!(time(23, 59, 30, 400).add_minutes(61), time(1, 0, 30, 400));
+        assert_eq!(time(23, 59, 59, 999).add_minutes(255), time(4, 14, 59, 999));
+    }
+
+    /// 增加秒把进位带到分和时并按 24 小时回绕，毫秒保持不变；覆盖跨秒、
+    /// 跨分、跨午夜及最大 `u8` 增量。
+    #[test]
+    fn test_add_seconds() {
+        let base = time(12, 34, 56, 789);
+        assert_eq!(base.add_seconds(0), base);
+        assert_eq!(base.add_seconds(3), time(12, 34, 59, 789));
+        assert_eq!(base.add_seconds(4), time(12, 35, 0, 789));
+        assert_eq!(base.add_seconds(8), time(12, 35, 4, 789));
+        assert_eq!(time(23, 59, 59, 999).add_seconds(1), time(0, 0, 0, 999));
+        assert_eq!(time(23, 59, 59, 999).add_seconds(255), time(0, 4, 14, 999));
+    }
+
+    /// 增加毫秒把进位逐级带到秒、分、时并按 24 小时回绕；覆盖个位毫秒、
+    /// 满一秒、满一分钟、跨午夜和最大 `u16` 增量。
+    #[test]
+    fn test_add_millis() {
+        let base = time(12, 34, 56, 789);
+        assert_eq!(base.add_millis(0), base);
+        assert_eq!(base.add_millis(1), time(12, 34, 56, 790));
+        assert_eq!(base.add_millis(211), time(12, 34, 57, 0));
+        assert_eq!(base.add_millis(3_211), time(12, 35, 0, 0));
+        assert_eq!(base.add_millis(1_000), time(12, 34, 57, 789));
+        assert_eq!(time(0, 0, 0, 0).add_millis(60_000), time(0, 1, 0, 0));
+        assert_eq!(time(23, 59, 59, 999).add_millis(1), time(0, 0, 0, 0));
+        assert_eq!(
+            time(23, 59, 59, 999).add_millis(u16::MAX),
+            time(0, 1, 5, 534)
+        );
     }
 }

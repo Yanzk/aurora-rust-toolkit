@@ -1,0 +1,671 @@
+//! 混合历日期时间模块。
+//!
+//! [`DateTime`] 把混合历日期 [`Date`] 和一天内的民用时刻 [`Time`] 组合成不带
+//! 时区的日期时间。日期部分沿用 [`Date`] 的规则：1582-10-04 及以前按儒略历，
+//! 1582-10-15 及以后按格里高利历；年份 0 与 1582-10-05 至 1582-10-14 不合法。
+//! [`DateTime::is_valid`] 会同时校验日期与时刻。
+//!
+//! 日期加减只改变日期并保留时刻；时、分、秒、毫秒加减则沿时间线移动，跨过
+//! 午夜会自动进退位日期（不同于只在一天内回绕的 [`Time`] 加法），跨过 1582 年
+//! 改历空档时会直接到 1582-10-15。所有运算方法都先校验输入，任一字段非法、
+//! 结果超出可表示范围或落入年份 0 时返回 `None`。
+//!
+//! 不处理时区、夏令时或闰秒，一天固定按 24 小时、86,400,000 毫秒计算。
+//! `DateTime` 派生出的比较按日期、时刻的字段顺序进行，对合法日期时间等价于
+//! 时间先后。
+
+use crate::calendar::date::Date;
+use crate::calendar::time::Time;
+
+const MILLIS_PER_SECOND: i128 = 1_000;
+const MILLIS_PER_MINUTE: i128 = 60 * MILLIS_PER_SECOND;
+const MILLIS_PER_HOUR: i128 = 60 * MILLIS_PER_MINUTE;
+const MILLIS_PER_DAY: i128 = 24 * MILLIS_PER_HOUR;
+
+/// 混合历日期时间，由日期 [`Date`] 和时刻 [`Time`] 组成。
+///
+/// 字段保持私有，可通过 [`DateTime::date`] 和 [`DateTime::time`] 分别取得日期
+/// 与时刻。`DateTime` 不带时区，表示该日期下的本地钟表时间。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::datetime::DateTime;
+///
+/// let date_time = DateTime::from_ymd_hms(2024, 2, 29, 23, 59, 59).unwrap();
+/// let next = date_time.add_seconds(1).unwrap();
+/// assert_eq!(next, DateTime::from_ymd_hms(2024, 3, 1, 0, 0, 0).unwrap());
+///
+/// // 1582-10-04 的下一个真实日期是 1582-10-15。
+/// let before_reform = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
+/// assert_eq!(
+///     before_reform.add_seconds(1),
+///     Some(DateTime::from_ymd_hms(1582, 10, 15, 0, 0, 0).unwrap())
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DateTime {
+    date: Date,
+    time: Time,
+}
+
+impl DateTime {
+    /// 直接用日期和时刻构造 `DateTime`，不校验两个组成部分是否合法。
+    ///
+    /// 如需校验，可使用 [`DateTime::try_new`]，或在构造后调用
+    /// [`DateTime::is_valid`]。所有加减方法以及 [`DateTime::millis_until`] 都会
+    /// 拒绝非法的日期时间。
+    pub fn new(date: Date, time: Time) -> Self {
+        Self { date, time }
+    }
+
+    /// 校验日期和时刻后构造 `DateTime`；任一部分非法时返回 `None`。
+    pub fn try_new(date: Date, time: Time) -> Option<Self> {
+        if date.is_valid() && time.is_valid() {
+            Some(Self::new(date, time))
+        } else {
+            None
+        }
+    }
+
+    /// 用年月日构造当天 `00:00:00.000` 的 `DateTime`。
+    ///
+    /// 日期按混合历校验，年份 0 或 1582-10-05 至 1582-10-14 等非法日期返回
+    /// `None`。
+    pub fn from_ymd(year: i32, month: u8, day: u8) -> Option<Self> {
+        Self::from_ymd_hms(year, month, day, 0, 0, 0)
+    }
+
+    /// 用年月日时分秒构造 `DateTime`，毫秒固定为 0。
+    ///
+    /// 日期或时刻任一字段非法时返回 `None`。
+    pub fn from_ymd_hms(
+        year: i32,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+    ) -> Option<Self> {
+        Self::from_ymd_hms_millis(year, month, day, hour, minute, second, 0)
+    }
+
+    /// 用年月日时分秒毫秒构造 `DateTime`；日期或时刻任一字段非法时返回 `None`。
+    ///
+    /// 小时范围为 0–23、分钟和秒为 0–59、毫秒为 0–999。
+    pub fn from_ymd_hms_millis(
+        year: i32,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        millisecond: u16,
+    ) -> Option<Self> {
+        let date = Date { year, month, day };
+        let time = Time::from_hms_millis(hour, minute, second, millisecond)?;
+        Self::try_new(date, time)
+    }
+
+    /// 返回日期部分。
+    pub fn date(self) -> Date {
+        self.date
+    }
+
+    /// 返回时刻部分。
+    pub fn time(self) -> Time {
+        self.time
+    }
+
+    /// 判断日期和时刻是否都为合法值。
+    ///
+    /// 时刻按 24 小时制校验，不接受闰秒；日期按混合历校验。
+    pub fn is_valid(self) -> bool {
+        self.date.is_valid() && self.time.is_valid()
+    }
+
+    /// 给日期部分加上 `days` 个真实日历日，时刻保持不变；负数表示向前减。
+    ///
+    /// 日期严格按历史上施行的儒略历/格里高利历换算，因此 1582-10-04 加 1 天
+    /// 是 1582-10-15，钟表读数仍为原来的时刻。输入非法、结果落入年份 0 或超出
+    /// 日期可表示范围时返回 `None`。更详细的日期规则见 [`Date::add_days`]。
+    pub fn add_days(self, days: i64) -> Option<Self> {
+        self.map_date(|date| date.add_days(days))
+    }
+
+    /// 给日期部分加上 `weeks` 周（7 个真实日历日），时刻保持不变；负数表示
+    /// 向前减。日期规则与 [`Date::add_weeks`] 相同。
+    pub fn add_weeks(self, weeks: i64) -> Option<Self> {
+        self.map_date(|date| date.add_weeks(weeks))
+    }
+
+    /// 给日期部分加上 `months` 个月，时刻保持不变；负数表示向前减。
+    ///
+    /// 按年月字段滚动，目标月没有当前日号时取目标月最后一个合法日期（1582 年
+    /// 10 月的被跳过日号回退到 31 日）。规则与 [`Date::add_months`] 相同。
+    pub fn add_months(self, months: i32) -> Option<Self> {
+        self.map_date(|date| date.add_months(months))
+    }
+
+    /// 给日期部分加上 `years` 年，时刻保持不变；负数表示向前减。
+    ///
+    /// 目标年份没有对应日期时取该月最后一天（例如闰年 2 月 29 日加到平年变为
+    /// 2 月 28 日）。规则与 [`Date::add_years`] 相同。
+    pub fn add_years(self, years: i32) -> Option<Self> {
+        self.map_date(|date| date.add_years(years))
+    }
+
+    /// 沿时间线加上 `hours` 小时，负数表示向前减。
+    ///
+    /// 跨过午夜会自动进退位日期，日期按混合历的真实连续日数移动；跨过 1582 年
+    /// 改历空档时会直接到 1582-10-15。输入非法、结果超出范围或落入年份 0 时
+    /// 返回 `None`。
+    pub fn add_hours(self, hours: i64) -> Option<Self> {
+        self.add_millis_i128(i128::from(hours) * MILLIS_PER_HOUR)
+    }
+
+    /// 沿时间线加上 `minutes` 分钟，负数表示向前减；跨过午夜时自动进退位日期。
+    ///
+    /// 其余约定与 [`DateTime::add_hours`] 相同。
+    pub fn add_minutes(self, minutes: i64) -> Option<Self> {
+        self.add_millis_i128(i128::from(minutes) * MILLIS_PER_MINUTE)
+    }
+
+    /// 沿时间线加上 `seconds` 秒，负数表示向前减；跨过午夜时自动进退位日期。
+    ///
+    /// 其余约定与 [`DateTime::add_hours`] 相同。
+    pub fn add_seconds(self, seconds: i64) -> Option<Self> {
+        self.add_millis_i128(i128::from(seconds) * MILLIS_PER_SECOND)
+    }
+
+    /// 沿时间线加上 `millis` 毫秒，负数表示向前减；跨过午夜时自动进退位日期。
+    ///
+    /// 其余约定与 [`DateTime::add_hours`] 相同。
+    pub fn add_millis(self, millis: i64) -> Option<Self> {
+        self.add_millis_i128(i128::from(millis))
+    }
+
+    /// 计算从当前日期时间到 `other` 的精确毫秒差，即 `other - self`。
+    ///
+    /// 返回正数表示 `other` 更晚，负数表示更早，同一日期时间返回 `0`。差值
+    /// 同时考虑日期按混合历的真实连续天数和时钟时间，不受改历空档影响；任一
+    /// 日期时间非法时返回 `None`。
+    ///
+    /// 整个 `i32` 年份范围内可跨越约 1.3 × 10²⁰ 毫秒，超过 `i64` 的上限，
+    /// 因此返回 [`i128`]。
+    pub fn millis_until(self, other: Self) -> Option<i128> {
+        if !self.is_valid() || !other.is_valid() {
+            return None;
+        }
+        let days_millis =
+            i128::from(self.date.days_until(other.date)).checked_mul(MILLIS_PER_DAY)?;
+        let time_millis =
+            i128::from(other.time.millis_of_day()?) - i128::from(self.time.millis_of_day()?);
+        days_millis.checked_add(time_millis)
+    }
+
+    /// 校验当前日期时间后，仅替换日期部分并将结果重新包装回 `DateTime`。
+    fn map_date(self, change: impl FnOnce(Date) -> Option<Date>) -> Option<Self> {
+        if !self.is_valid() {
+            return None;
+        }
+        Some(Self::new(change(self.date)?, self.time))
+    }
+
+    /// 把带符号的毫秒增量加到时间线坐标上，用欧几里得除余求日期进位和时刻。
+    fn add_millis_i128(self, delta_millis: i128) -> Option<Self> {
+        if !self.is_valid() {
+            return None;
+        }
+        let day_millis = i128::from(self.time.millis_of_day()?);
+        let total_millis = day_millis.checked_add(delta_millis)?;
+        let day_offset = i64::try_from(total_millis.div_euclid(MILLIS_PER_DAY)).ok()?;
+        let time_millis = total_millis.rem_euclid(MILLIS_PER_DAY) as u32;
+        let date = self.date.add_days(day_offset)?;
+        let time = Time::from_millis_of_day(time_millis)?;
+        Some(Self::new(date, time))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(
+        year: i32,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        millisecond: u16,
+    ) -> DateTime {
+        DateTime::new(
+            Date { year, month, day },
+            Time {
+                hour,
+                minute,
+                second,
+                millisecond,
+            },
+        )
+    }
+
+    /// `new` 原样保存日期和时刻但不校验；`date`、`time` 访问器返回原始组成
+    /// 部分，因此可以通过 `new` 构造出 `is_valid` 为 `false` 的值。
+    #[test]
+    fn test_new_and_accessors() {
+        let date = Date {
+            year: 2024,
+            month: 2,
+            day: 29,
+        };
+        let time = Time::from_hms_millis(23, 59, 59, 999).unwrap();
+        let date_time = DateTime::new(date, time);
+
+        assert_eq!(date_time.date(), date);
+        assert_eq!(date_time.time(), time);
+        assert!(date_time.is_valid());
+
+        let skipped = DateTime::new(
+            Date {
+                year: 1582,
+                month: 10,
+                day: 10,
+            },
+            time,
+        );
+        assert_eq!(
+            skipped.date(),
+            Date {
+                year: 1582,
+                month: 10,
+                day: 10
+            }
+        );
+        assert!(!skipped.is_valid());
+    }
+
+    /// `is_valid` 同时校验年月日与时分秒毫秒：覆盖合法闰日和日末边界，以及
+    /// 年份 0、改历空档、不存在的 2 月 29 日和各个时刻越界字段。
+    #[test]
+    fn test_is_valid() {
+        assert!(at(2024, 2, 29, 23, 59, 59, 999).is_valid());
+        assert!(at(1582, 10, 4, 0, 0, 0, 0).is_valid());
+        assert!(at(1582, 10, 15, 0, 0, 0, 0).is_valid());
+
+        assert!(!at(2023, 2, 29, 0, 0, 0, 0).is_valid());
+        assert!(!at(1582, 10, 10, 0, 0, 0, 0).is_valid());
+        assert!(!at(0, 1, 1, 0, 0, 0, 0).is_valid());
+        assert!(!at(2024, 1, 1, 24, 0, 0, 0).is_valid());
+        assert!(!at(2024, 1, 1, 0, 60, 0, 0).is_valid());
+        assert!(!at(2024, 1, 1, 0, 0, 60, 0).is_valid());
+        assert!(!at(2024, 1, 1, 0, 0, 0, 1_000).is_valid());
+    }
+
+    /// `try_new` 仅在日期和时刻都合法时成功；日期非法或时刻非法都返回 `None`。
+    #[test]
+    fn test_try_new() {
+        let date = Date {
+            year: 2024,
+            month: 1,
+            day: 1,
+        };
+        let time = Time::from_hms_millis(12, 30, 45, 500).unwrap();
+        assert_eq!(
+            DateTime::try_new(date, time),
+            Some(at(2024, 1, 1, 12, 30, 45, 500))
+        );
+        assert_eq!(
+            DateTime::try_new(
+                Date {
+                    year: 1582,
+                    month: 10,
+                    day: 10
+                },
+                time
+            ),
+            None
+        );
+        assert_eq!(
+            DateTime::try_new(
+                date,
+                Time {
+                    hour: 24,
+                    minute: 0,
+                    second: 0,
+                    millisecond: 0
+                }
+            ),
+            None
+        );
+    }
+
+    /// 派生排序先比较日期再比较时刻：依次覆盖日末到次日元日、毫秒与秒/分/时
+    /// 的进位边界、闰日到 3 月 1 日，以及改历前后的合法日期。
+    #[test]
+    fn test_datetime_ordering() {
+        let ordered = [
+            at(1582, 10, 4, 23, 59, 59, 999),
+            at(1582, 10, 15, 0, 0, 0, 0),
+            at(2023, 12, 31, 23, 59, 59, 999),
+            at(2024, 1, 1, 0, 0, 0, 0),
+            at(2024, 1, 1, 0, 0, 0, 1),
+            at(2024, 1, 1, 0, 0, 1, 0),
+            at(2024, 1, 1, 0, 1, 0, 0),
+            at(2024, 1, 1, 1, 0, 0, 0),
+            at(2024, 2, 29, 23, 59, 59, 999),
+            at(2024, 3, 1, 0, 0, 0, 0),
+        ];
+        assert!(ordered.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(at(2024, 1, 1, 12, 30, 0, 0), at(2024, 1, 1, 12, 30, 0, 0));
+        assert_ne!(at(2024, 1, 1, 12, 30, 0, 0), at(2024, 1, 1, 12, 30, 0, 1));
+    }
+
+    /// `from_ymd` 生成当天零点；合法历日（含闰日）成功，不存在的日期、改历
+    /// 空档和年份 0 返回 `None`。
+    #[test]
+    fn test_from_ymd() {
+        assert_eq!(
+            DateTime::from_ymd(2024, 2, 29),
+            Some(at(2024, 2, 29, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_ymd(1582, 10, 4),
+            Some(at(1582, 10, 4, 0, 0, 0, 0))
+        );
+        assert_eq!(DateTime::from_ymd(1, 1, 1), Some(at(1, 1, 1, 0, 0, 0, 0)));
+        assert_eq!(DateTime::from_ymd(2023, 2, 29), None);
+        assert_eq!(DateTime::from_ymd(1582, 10, 5), None);
+        assert_eq!(DateTime::from_ymd(1582, 10, 14), None);
+        assert_eq!(DateTime::from_ymd(2024, 13, 1), None);
+        assert_eq!(DateTime::from_ymd(0, 1, 1), None);
+    }
+
+    /// `from_ymd_hms` 把毫秒固定为 0，并同时拒绝非法日期与越界的时、分、秒。
+    #[test]
+    fn test_from_ymd_hms() {
+        assert_eq!(
+            DateTime::from_ymd_hms(2024, 2, 29, 12, 34, 56),
+            Some(at(2024, 2, 29, 12, 34, 56, 0))
+        );
+        assert_eq!(DateTime::from_ymd_hms(1582, 10, 10, 0, 0, 0), None);
+        assert_eq!(DateTime::from_ymd_hms(2024, 1, 1, 24, 0, 0), None);
+        assert_eq!(DateTime::from_ymd_hms(2024, 1, 1, 0, 60, 0), None);
+        assert_eq!(DateTime::from_ymd_hms(2024, 1, 1, 0, 0, 60), None);
+    }
+
+    /// `from_ymd_hms_millis` 完整保留毫秒并覆盖日末边界；日期非法或毫秒越界时
+    /// 返回 `None`。
+    #[test]
+    fn test_from_ymd_hms_millis() {
+        assert_eq!(
+            DateTime::from_ymd_hms_millis(1582, 10, 15, 23, 59, 59, 999),
+            Some(at(1582, 10, 15, 23, 59, 59, 999))
+        );
+        assert_eq!(
+            DateTime::from_ymd_hms_millis(1582, 10, 4, 0, 0, 0, 0),
+            Some(at(1582, 10, 4, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_ymd_hms_millis(2024, 1, 1, 0, 0, 0, 1_000),
+            None
+        );
+        assert_eq!(
+            DateTime::from_ymd_hms_millis(1582, 10, 10, 0, 0, 0, 0),
+            None
+        );
+        assert_eq!(DateTime::from_ymd_hms_millis(0, 1, 1, 0, 0, 0, 0), None);
+    }
+
+    /// `add_days` 保留时刻，按真实连续天数移动：跨改历一天到 10-15，跨闰日
+    /// 正常进位/退位；非法源值、年份 0 目标和可表示范围溢出都返回 `None`。
+    #[test]
+    fn test_add_days_preserves_time_and_skips_reform_gap() {
+        let before = at(1582, 10, 4, 23, 59, 59, 999);
+        assert_eq!(before.add_days(1), Some(at(1582, 10, 15, 23, 59, 59, 999)));
+        assert_eq!(before.add_days(0), Some(before));
+        assert_eq!(at(1582, 10, 15, 23, 59, 59, 999).add_days(-1), Some(before));
+
+        let leap = at(2024, 2, 28, 23, 30, 0, 250);
+        assert_eq!(leap.add_days(1), Some(at(2024, 2, 29, 23, 30, 0, 250)));
+        assert_eq!(leap.add_days(2), Some(at(2024, 3, 1, 23, 30, 0, 250)));
+
+        assert_eq!(at(1582, 10, 10, 12, 0, 0, 0).add_days(0), None);
+        assert_eq!(at(2024, 1, 1, 24, 0, 0, 0).add_days(0), None);
+        assert_eq!(at(i32::MAX, 12, 31, 12, 0, 0, 0).add_days(1), None);
+        assert_eq!(at(i32::MIN, 1, 1, 0, 0, 0, 0).add_days(-1), None);
+    }
+
+    /// `add_weeks` 按 7 个真实日历日移动并保留时刻；跨改历的 10-04 加一周为
+    /// 10-21，反向可还原；非法源值和周数乘法溢出返回 `None`。
+    #[test]
+    fn test_add_weeks_preserves_time_across_reform() {
+        let before = at(1582, 10, 4, 8, 15, 30, 500);
+        let after = at(1582, 10, 21, 8, 15, 30, 500);
+        assert_eq!(before.add_weeks(1), Some(after));
+        assert_eq!(after.add_weeks(-1), Some(before));
+        assert_eq!(at(1582, 10, 10, 8, 15, 30, 500).add_weeks(0), None);
+        assert_eq!(at(2024, 1, 1, 0, 0, 0, 0).add_weeks(i64::MAX), None);
+    }
+
+    /// `add_months` 保留时刻并在目标月没有对应日号时回退到月末，包含闰年、
+    /// 1582 年 10 月的特殊月末；非法源值、年份 0 目标和溢出返回 `None`。
+    #[test]
+    fn test_add_months_preserves_time_and_clamps_day() {
+        assert_eq!(
+            at(2024, 1, 31, 12, 34, 56, 789).add_months(1),
+            Some(at(2024, 2, 29, 12, 34, 56, 789))
+        );
+        assert_eq!(
+            at(2023, 1, 31, 12, 34, 56, 789).add_months(1),
+            Some(at(2023, 2, 28, 12, 34, 56, 789))
+        );
+        assert_eq!(
+            at(2024, 3, 31, 12, 34, 56, 789).add_months(-1),
+            Some(at(2024, 2, 29, 12, 34, 56, 789))
+        );
+        assert_eq!(
+            at(1582, 9, 10, 6, 7, 8, 9).add_months(1),
+            Some(at(1582, 10, 31, 6, 7, 8, 9))
+        );
+        assert_eq!(
+            at(1582, 10, 31, 6, 7, 8, 9).add_months(1),
+            Some(at(1582, 11, 30, 6, 7, 8, 9))
+        );
+
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).add_months(0), None);
+        assert_eq!(at(1, 1, 31, 0, 0, 0, 0).add_months(-1), None);
+        assert_eq!(at(i32::MAX, 12, 1, 0, 0, 0, 0).add_months(1), None);
+    }
+
+    /// `add_years` 保留时刻，闰日落到平年时取 2 月 28 日，并遵循改历前后的
+    /// 闰年规则；非法源值、年份 0 目标和溢出返回 `None`。
+    #[test]
+    fn test_add_years_preserves_time_and_clamps_leap_day() {
+        let leap_day = at(2024, 2, 29, 12, 0, 0, 1);
+        assert_eq!(leap_day.add_years(1), Some(at(2025, 2, 28, 12, 0, 0, 1)));
+        assert_eq!(leap_day.add_years(4), Some(at(2028, 2, 29, 12, 0, 0, 1)));
+        assert_eq!(
+            at(1583, 10, 10, 6, 30, 0, 500).add_years(-1),
+            Some(at(1582, 10, 31, 6, 30, 0, 500))
+        );
+        assert_eq!(
+            at(1581, 10, 15, 6, 30, 0, 500).add_years(1),
+            Some(at(1582, 10, 15, 6, 30, 0, 500))
+        );
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).add_years(0), None);
+        assert_eq!(at(1, 1, 1, 0, 0, 0, 0).add_years(-1), None);
+        assert_eq!(at(i32::MAX, 1, 1, 0, 0, 0, 0).add_years(1), None);
+    }
+
+    /// `add_hours` 跨午夜时自动进退位日期，覆盖跨年、闰日、负增量与 1582 年
+    /// 改历跳日；0 小时保持不变，非法源值和结果溢出返回 `None`。
+    #[test]
+    fn test_add_hours_rolls_over_date() {
+        assert_eq!(
+            at(2023, 12, 31, 23, 30, 0, 0).add_hours(1),
+            Some(at(2024, 1, 1, 0, 30, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 2, 28, 23, 0, 0, 0).add_hours(1),
+            Some(at(2024, 2, 29, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 30, 0, 0).add_hours(-1),
+            Some(at(2023, 12, 31, 23, 30, 0, 0))
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 30, 0, 0).add_hours(1),
+            Some(at(1582, 10, 15, 0, 30, 0, 0))
+        );
+        assert_eq!(
+            at(1582, 10, 15, 0, 30, 0, 0).add_hours(-1),
+            Some(at(1582, 10, 4, 23, 30, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 5, 0, 0, 0).add_hours(24),
+            Some(at(2024, 1, 2, 5, 0, 0, 0))
+        );
+        let date_time = at(2024, 1, 1, 5, 0, 0, 0);
+        assert_eq!(date_time.add_hours(0), Some(date_time));
+
+        assert_eq!(at(2024, 1, 1, 24, 0, 0, 0).add_hours(1), None);
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).add_hours(1), None);
+        assert_eq!(date_time.add_hours(i64::MAX), None);
+        assert_eq!(date_time.add_hours(i64::MIN), None);
+    }
+
+    /// `add_minutes` 按分钟进位日期：覆盖分钟溢出到次日、负分钟借位到前一日、
+    /// 整日分钟数、改历跳日以及非法输入。
+    #[test]
+    fn test_add_minutes() {
+        assert_eq!(
+            at(2024, 2, 28, 23, 59, 59, 999).add_minutes(1),
+            Some(at(2024, 2, 29, 0, 0, 59, 999))
+        );
+        assert_eq!(
+            at(2024, 2, 28, 23, 59, 0, 0).add_minutes(1),
+            Some(at(2024, 2, 29, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 0, 0, 0).add_minutes(-1),
+            Some(at(2023, 12, 31, 23, 59, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 0, 0, 0).add_minutes(1_440),
+            Some(at(2024, 1, 2, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 0, 0).add_minutes(1),
+            Some(at(1582, 10, 15, 0, 0, 0, 0))
+        );
+        assert_eq!(at(2024, 1, 1, 0, 60, 0, 0).add_minutes(1), None);
+        assert_eq!(at(2024, 1, 1, 0, 0, 0, 0).add_minutes(i64::MAX), None);
+    }
+
+    /// `add_seconds` 按秒进位日期：覆盖闰日午夜前 1 秒、负秒借位、整日秒数、
+    /// 改历跳日以及非法输入。
+    #[test]
+    fn test_add_seconds() {
+        assert_eq!(
+            at(2024, 2, 28, 23, 59, 59, 0).add_seconds(1),
+            Some(at(2024, 2, 29, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 0, 0, 0).add_seconds(-1),
+            Some(at(2023, 12, 31, 23, 59, 59, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 0, 0, 0).add_seconds(86_400),
+            Some(at(2024, 1, 2, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 59, 0).add_seconds(1),
+            Some(at(1582, 10, 15, 0, 0, 0, 0))
+        );
+        assert_eq!(at(2024, 1, 1, 0, 0, 60, 0).add_seconds(1), None);
+        assert_eq!(at(2024, 1, 1, 0, 0, 0, 0).add_seconds(i64::MIN), None);
+    }
+
+    /// `add_millis` 覆盖 1 毫秒的午夜进位、零点向前借位、改历跳日前后相接，
+    /// 以及负增量跨整天；i64 全范围的毫秒仍可落入 i32 年份，故极值可以成功，
+    /// 而日期本身位于可表示范围边界时再走 1 毫秒返回 `None`。
+    #[test]
+    fn test_add_millis() {
+        assert_eq!(
+            at(2024, 1, 1, 23, 59, 59, 999).add_millis(1),
+            Some(at(2024, 1, 2, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 0, 0, 0).add_millis(-1),
+            Some(at(2023, 12, 31, 23, 59, 59, 999))
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 59, 999).add_millis(1),
+            Some(at(1582, 10, 15, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            at(1582, 10, 15, 0, 0, 0, 0).add_millis(-1),
+            Some(at(1582, 10, 4, 23, 59, 59, 999))
+        );
+        assert_eq!(
+            at(2024, 1, 2, 0, 0, 0, 0).add_millis(-86_400_000),
+            Some(at(2024, 1, 1, 0, 0, 0, 0))
+        );
+
+        assert_eq!(at(2024, 1, 1, 0, 0, 0, 1_000).add_millis(1), None);
+        let date_time = at(2024, 1, 1, 0, 0, 0, 0);
+        assert!(date_time.add_millis(i64::MAX).is_some());
+        assert!(date_time.add_millis(i64::MIN).is_some());
+        assert_eq!(at(i32::MAX, 12, 31, 23, 59, 59, 999).add_millis(1), None);
+        assert_eq!(at(i32::MIN, 1, 1, 0, 0, 0, 0).add_millis(-1), None);
+    }
+
+    /// `millis_until` 返回 `other - self` 的带符号毫秒差：覆盖同日、跨午夜、
+    /// 闰年与平年、改历跳日、非法输入，并确认全 i32 年份范围的结果超过 i64
+    /// 上限且正反向互为相反数。
+    #[test]
+    fn test_millis_until() {
+        let start = at(2024, 1, 1, 9, 30, 0, 0);
+        let end = at(2024, 1, 1, 10, 0, 0, 250);
+        assert_eq!(start.millis_until(start), Some(0));
+        assert_eq!(start.millis_until(end), Some(1_800_250));
+        assert_eq!(end.millis_until(start), Some(-1_800_250));
+
+        assert_eq!(
+            at(2024, 2, 28, 23, 59, 59, 999).millis_until(at(2024, 2, 29, 0, 0, 0, 0)),
+            Some(1)
+        );
+        assert_eq!(
+            at(2023, 2, 28, 0, 0, 0, 0).millis_until(at(2023, 3, 1, 0, 0, 0, 0)),
+            Some(86_400_000)
+        );
+        assert_eq!(
+            at(2024, 2, 28, 0, 0, 0, 0).millis_until(at(2024, 3, 1, 0, 0, 0, 0)),
+            Some(172_800_000)
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 59, 999).millis_until(at(1582, 10, 15, 0, 0, 0, 0)),
+            Some(1)
+        );
+        assert_eq!(
+            at(1582, 10, 4, 0, 0, 0, 0).millis_until(at(1582, 10, 15, 0, 0, 0, 0)),
+            Some(86_400_000)
+        );
+
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).millis_until(end), None);
+        assert_eq!(start.millis_until(at(2024, 1, 1, 24, 0, 0, 0)), None);
+
+        let first = at(i32::MIN, 1, 1, 0, 0, 0, 0);
+        let last = at(i32::MAX, 12, 31, 23, 59, 59, 999);
+        let total = first.millis_until(last).unwrap();
+        assert!(total > i128::from(i64::MAX));
+        assert_eq!(last.millis_until(first), Some(-total));
+
+        for delta in [-86_400_001_i64, -1, 0, 1, 86_400_000] {
+            let moved = start.add_millis(delta).unwrap();
+            assert_eq!(start.millis_until(moved), Some(i128::from(delta)));
+        }
+    }
+}

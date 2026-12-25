@@ -496,9 +496,9 @@ pub fn day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
         day: 1,
     };
     let date = Date { year, month, day };
-    // 2000-01-01 为戊午（六十甲子索引 54）。按儒略历/格里高利历混合历法，
-    // 从 1-01-01 到该日共 730121 天，且 730121 ≡ 41 (mod 60)，所以
-    // 1-01-01 的索引为 (54 - 41) mod 60 = 13。于是
+    // 2000-01-01 为戊午（六十甲子索引 54）。
+    // 按儒略历/格里高利历混合历法，从 1-01-01 到该日共 730121 天，且 730121 ≡ 41 (mod 60)，
+    // 所以 1-01-01 的索引为 (54 - 41) mod 60 = 13。于是
     // index = (days_until(1-01-01) + 13) mod 60 = (days_until - 47) mod 60。
     let index = base_date.days_until(date) - 47;
     Some(ganzhi(index))
