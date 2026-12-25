@@ -214,13 +214,40 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   通过 JSON 提供给 JavaScript 时应以字符串传输 ID（`Number` 的安全整数上限为
   `2^53 - 1`，无法精确表示大部分 Snowflake ID）。
 
+### `calendar::date` — 儒略历/格里高利历混合日期
+
+`calendar::date::Date` 以常见的 `year` / `month` / `day` 输入日期，底层按历史上实际
+施行的儒略历/格里高利历混合历解释：
+
+- 1582-10-04 及以前使用儒略历（每 4 年一闰）；
+- 1582-10-15 及以后使用格里高利历（整百年不闰，400 年一闰）；
+- 1582-10-05 至 1582-10-14 是改历时跳过的日期，非法；年份 0 也非法；
+- `add_days` / `add_weeks` 按该历法下真实连续的天数计算，1582-10-04 加 1 天是
+  1582-10-15，而不是把格里高利历规则向前外推得到的日期；
+- `add_months` / `add_years` 按日历字段滚动，目标月没有对应日期时取该月最后一天；
+  1582 年 10 月虽然跳过 5–14 日，月末仍是 31 日；
+- `days_until` 返回两个合法日期之间在混合历下实际相差的天数；该接口不校验输入，
+  调用方应先保证日期合法；
+- 日干支 `calendar::ganzhi::day_ganzhi` 同样按这套混合历的连续日序计算。
+
+```rust
+use aurora_toolkit_core::calendar::date::Date;
+
+let previous = Date { year: 1582, month: 10, day: 4 };
+assert_eq!(
+    previous.add_days(1),
+    Some(Date { year: 1582, month: 10, day: 15 })
+);
+assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
+```
+
 ### `calendar::lunar_calendar` — 农历日期计算
 
 基于 1900–2100 年（共 201 年）农历数据表，提供公历日期到农历日期的换算。
 数据表中每年一个编码值，记录了闰月月份、闰月天数以及 1–12 月每月是 29 天还是 30 天。
 
-- 日期类型：`calendar::date::Date`（公历，`year` / `month` / `day`，年份为 `i32`，
-  不限于 1900–2100）与 `LunarDate`
+- 日期类型：`calendar::date::Date`（公历日期，`year` / `month` / `day`，年份为 `i32`，
+  不限于 1900–2100；按上一节的儒略历/格里高利历混合历解释）与 `LunarDate`
   （农历，额外带 `is_leap_month` 表示是否为闰月）；
 - 换算函数：`solar_to_lunar(solar)` 返回 `Option<LunarDate>`，
   `lunar_to_solar(lunar)` 返回 `Option<Date>`；
@@ -331,7 +358,9 @@ assert_eq!(get_term_month(2024, 2, 4), Some(3));
   干支年的年干（以立春为界）用五虎遁推算，并正确处理立春早于农历春节的年份；
   只按日期分界，不区分交节的具体时刻；年份越界或日期非法时返回 `None`；
 - 干支日：`day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
-  以公元 1 年 1 月 1 日为基准，60 天一个周期；日期非法时返回 `None`；
+  以公元 1 年 1 月 1 日（儒略历，丁丑）为基准，60 天一个周期；日序按与
+  `calendar::date` 相同的混合历连续天数计算，1582-10-04 后紧接 1582-10-15；
+  日期非法时返回 `None`；
 - 时辰：`hour_zhi(hour: u8) -> EarthlyBranch`（23:00–00:59 为子时），
   `minute_quarter(hour: u8, minute: u8) -> Quarter`（1 刻 = 15 分钟，每个时辰 8 刻），
   `time_moment(hour: u8, minute: u8) -> Moment`；小时按 24 取模、分钟按 60 取模；

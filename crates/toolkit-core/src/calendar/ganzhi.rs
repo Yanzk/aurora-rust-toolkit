@@ -464,13 +464,17 @@ pub fn month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
 
 /// 根据公历日期计算日干支。
 ///
-/// 六十天为一个周期，以公元 1 年 1 月 1 日为基准计算。
+/// 六十天为一个周期，以公元 1 年 1 月 1 日（儒略历，索引 13 / 丁丑）为基准计算。
 ///
-/// - `year`：公历年份，支持任意 `i32` 年份；
+/// 日期与日数差按历史上实际施行的混合历换算：1582-10-04 的下一天是
+/// 1582-10-15，日期与该日的干支都顺延一天；1582-10-05 至 1582-10-14
+/// 不是合法日期。
+///
+/// - `year`：公历年份，支持任意非 0 的 `i32` 年份（1582 年改历前按儒略历）；
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 日期非法时返回 `None`。
+/// 日期非法（包括年份为 0）时返回 `None`。
 ///
 /// # 示例
 ///
@@ -480,6 +484,7 @@ pub fn month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
 /// assert_eq!(day_ganzhi(2000, 1, 1).unwrap().as_chinese(), "戊午");
 /// assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
 /// assert_eq!(day_ganzhi(2024, 2, 30), None);
+/// assert_eq!(day_ganzhi(0, 1, 1), None);
 /// ```
 pub fn day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
     if !super::civil::is_valid_solar(year, month, day) {
@@ -491,7 +496,11 @@ pub fn day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
         day: 1,
     };
     let date = Date { year, month, day };
-    let index = base_date.days_until(date) - 45;
+    // 2000-01-01 为戊午（六十甲子索引 54）。按儒略历/格里高利历混合历法，
+    // 从 1-01-01 到该日共 730121 天，且 730121 ≡ 41 (mod 60)，所以
+    // 1-01-01 的索引为 (54 - 41) mod 60 = 13。于是
+    // index = (days_until(1-01-01) + 13) mod 60 = (days_until - 47) mod 60。
+    let index = base_date.days_until(date) - 47;
     Some(ganzhi(index))
 }
 
@@ -590,6 +599,8 @@ mod tests {
         ))
     }
 
+    /// 干支枚举基础：十干、十二支的循环索引（含负数和越界取模）与
+    /// 中文名称、拼音一一对应。
     #[test]
     fn test_heavenly_stem_and_earthly_branch() {
         let stems = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
@@ -619,6 +630,7 @@ mod tests {
         assert_eq!(EarthlyBranch::from_index(12), EarthlyBranch::Zi);
     }
 
+    /// 六十甲子格式化：确认 `GanZhi` 的中文与拼音输出按“干+支”拼接。
     #[test]
     fn test_ganzhi_formatting() {
         let gz = GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Zi);
@@ -630,6 +642,7 @@ mod tests {
         assert_eq!(gz.as_pinyin(), "guihai");
     }
 
+    /// 年干支：已知年份结果正确，60 年为一个周期，并覆盖 i32 最大值取模不溢出。
     #[test]
     fn test_year_ganzhi() {
         let cases = [
@@ -649,6 +662,8 @@ mod tests {
         assert_eq!(year_ganzhi(i32::MAX), year_ganzhi(i32::MAX - 60));
     }
 
+    /// 月干支分界：用节气交接日前后的已知日期验证干支月切换，
+    /// 并检查非法日期及 1900–3000 年范围之外的输入返回 `None`。
     #[test]
     fn test_month_ganzhi_known_dates() {
         let cases = [
@@ -682,6 +697,8 @@ mod tests {
         assert_eq!(month_ganzhi(3001, 1, 1), None);
     }
 
+    /// 全范围月干支：遍历 1900–3000 年每个月，在月初、月末、节气交接日
+    /// 及其前一日，与独立的节气月期望值交叉验证。
     #[test]
     fn test_month_ganzhi_all_supported_years() {
         for year in 1900..=3000 {
@@ -712,11 +729,25 @@ mod tests {
         }
     }
 
+    /// 日干支：已知日期结果、60 日周期、跨 1582 年改历的连贯性（10-04 癸酉、
+    /// 10-15 甲戌、缺失日为 None）、非法日期及 i32 极值不 panic。
     #[test]
     fn test_day_ganzhi() {
+        // 1-01-01 是丁丑（索引 13）；到 2000-01-01 的 730121 天 ≡ 41 mod 60，
+        // 13 + 41 = 54，即戊午。
+        assert_eq!(day_ganzhi(1, 1, 1).unwrap().as_chinese(), "丁丑");
         assert_eq!(day_ganzhi(2000, 1, 1).unwrap().as_chinese(), "戊午");
         assert_eq!(day_ganzhi(2024, 2, 9).unwrap().as_chinese(), "癸卯");
         assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+
+        // 1582-10-04 的下一天是 1582-10-15，日干支随之连续：
+        // 2000-01-01 为戊午（索引 54），向前 152385 天（≡ 45 mod 60）
+        // 得 1582-10-04 为癸酉（索引 9），1582-10-15 为甲戌（索引 10）。
+        assert_eq!(day_ganzhi(1582, 10, 4).unwrap().as_chinese(), "癸酉");
+        assert_eq!(day_ganzhi(1582, 10, 15).unwrap().as_chinese(), "甲戌");
+        for day in 5..=14 {
+            assert_eq!(day_ganzhi(1582, 10, day), None);
+        }
 
         // 60 天为一个周期；2000 年是闰年，1 月 1 日到 3 月 1 日相差 60 天
         assert_eq!(day_ganzhi(2000, 1, 1), day_ganzhi(2000, 3, 1));
@@ -733,6 +764,8 @@ mod tests {
         assert!(day_ganzhi(i32::MIN, 1, 1).is_some());
     }
 
+    /// 刻的索引与名称：每时辰八刻，索引 0–7 及负数/越界循环取模，
+    /// 中文名称和拼音一一对应。
     #[test]
     fn test_quarter_indices_and_names() {
         let names = [
@@ -752,6 +785,8 @@ mod tests {
         assert_eq!(Quarter::from_index(8), Quarter::Q1);
     }
 
+    /// 时辰地支：0–23 时各时辰的对应关系（两小时一支，子时跨 23 点和 0 点），
+    /// 以及小时数按 24 取模。
     #[test]
     fn test_hour_zhi() {
         let cases = [
@@ -787,6 +822,8 @@ mod tests {
         assert_eq!(hour_zhi(255), hour_zhi(15));
     }
 
+    /// 时辰内的刻：0–59 分钟按每 15 分钟一刻分成八刻，
+    /// 并验证跨时辰的小时对应 Q1/Q5 以及分钟、小时越界取模。
     #[test]
     fn test_minute_quarter() {
         assert_eq!(minute_quarter(23, 0), Quarter::Q1);
@@ -809,6 +846,7 @@ mod tests {
         assert_eq!(minute_quarter(0, 60), Quarter::Q5);
     }
 
+    /// 时刻组合：小时和分钟组合为地支+刻，并验证中文/拼音格式与 24 时归一化。
     #[test]
     fn test_time_moment() {
         assert_eq!(
@@ -822,5 +860,14 @@ mod tests {
         assert_eq!(time_moment(13, 30).as_chinese(), "未时三刻");
         assert_eq!(time_moment(13, 30).as_pinyin(), "weishi sanke");
         assert_eq!(time_moment(24, 0), time_moment(0, 0));
+    }
+
+    /// 年份 0 非法：月份干支受 1900–3000 年范围限制，日干支的合法性校验
+    /// 也不能接受 0 年（包括儒略历闰日 0-02-29）。
+    #[test]
+    fn test_year_zero_is_invalid() {
+        assert_eq!(month_ganzhi(0, 1, 1), None);
+        assert_eq!(day_ganzhi(0, 1, 1), None);
+        assert_eq!(day_ganzhi(0, 2, 29), None);
     }
 }
