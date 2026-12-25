@@ -327,9 +327,17 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
   `whole_days_until(other)` 将毫秒差换算为完整单位并向零截断；`whole_days_until`
   按实际经过的 24 小时计数，不等于日期字段差（日期差请用
   `date().days_until(...)`）；
+- `from_unix_seconds(seconds)` / `from_unix_millis(millis)` 把自
+  1970-01-01 00:00:00 UTC 起的 Unix 时间戳转换为 `DateTime`，返回的字段是按
+  UTC 解释的民用时间，不随系统时区变化；`unix_seconds()` / `unix_millis()` 则把
+  字段按 UTC 解释并返回相应的 Unix 时间戳。`unix_seconds` 对带毫秒的值向负无穷
+  取整（如 1969-12-31 23:59:59.999 返回 -1）。`unix_seconds` 可表示完整 `i32`
+  年份范围；`unix_millis` 返回 `Option<i64>`，超出 `i64` 毫秒范围的合法日期会
+  返回 `None`。日期时间非法、对应年份 0 或时间戳超出可表示范围时返回 `None`；
 - 每个运算接口在输入非法、结果落入年份 0 或超出可表示范围时返回 `None`；
 - 派生的比较按日期后时刻排序，对合法日期时间等价于先后顺序；
-- 不处理时区、夏令时或闰秒，一天固定为 24 小时。
+- 不处理时区、夏令时或闰秒，一天固定为 24 小时；Unix 时间戳转换固定按 UTC
+  解释，不读取系统本地时区，同一时刻在所有时区的 Unix 时间戳都相同。
 
 ```rust
 use aurora_toolkit_core::calendar::datetime::DateTime;
@@ -348,6 +356,16 @@ assert_eq!(
     before_reform.add_seconds(1),
     Some(DateTime::from_ymd_hms(1582, 10, 15, 0, 0, 0).unwrap())
 );
+
+assert_eq!(
+    DateTime::from_unix_seconds(0).unwrap(),
+    DateTime::from_ymd_hms(1970, 1, 1, 0, 0, 0).unwrap()
+);
+assert_eq!(
+    DateTime::from_unix_seconds(-12_219_379_200).unwrap(),
+    DateTime::from_ymd(1582, 10, 4).unwrap()
+);
+assert_eq!(before_reform.unix_seconds(), Some(-12_219_292_801));
 ```
 
 ### `calendar::lunar_calendar` — 农历日期计算

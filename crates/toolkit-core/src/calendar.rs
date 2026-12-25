@@ -10,7 +10,7 @@
 //!   毫秒与日内毫秒的转换，以及同一天内的时间差；
 //! - [`datetime`]：混合历日期时间 [`DateTime`](datetime::DateTime)，组合
 //!   [`Date`](date::Date) 与 [`Time`](time::Time)，提供合法性校验、带进位的
-//!   日期时间加减与精确毫秒差；
+//!   日期时间加减、精确毫秒差与按 UTC 解释的 Unix 时间戳转换；
 //! - [`lunar_calendar`]：基于 1900–2100 年农历数据表的公历与农历相互转换
 //!   [`solar_to_lunar`](lunar_calendar::solar_to_lunar)、
 //!   [`lunar_to_solar`](lunar_calendar::lunar_to_solar)；

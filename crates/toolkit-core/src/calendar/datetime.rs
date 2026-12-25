@@ -13,7 +13,14 @@
 //! 不处理时区、夏令时或闰秒，一天固定按 24 小时、86,400,000 毫秒计算。
 //! `DateTime` 派生出的比较按日期、时刻的字段顺序进行，对合法日期时间等价于
 //! 时间先后。
+//!
+//! Unix 时间戳转换（[`DateTime::from_unix_seconds`]、[`DateTime::from_unix_millis`]、
+//! [`DateTime::unix_seconds`]、[`DateTime::unix_millis`]）按 UTC 解释字段：Unix
+//! 时间戳表示绝对时刻，同一时刻在所有时区都相同；构造得到的是 UTC 民用时间，
+//! 导出时也把 `DateTime` 的字段视为 UTC。`DateTime` 本身仍然不带时区，这些
+//! 方法不会读取或换算系统本地时区，也不涉及夏令时。
 
+use crate::calendar::civil;
 use crate::calendar::date::Date;
 use crate::calendar::time::Time;
 
@@ -25,7 +32,8 @@ const MILLIS_PER_DAY: i128 = 24 * MILLIS_PER_HOUR;
 /// 混合历日期时间，由日期 [`Date`] 和时刻 [`Time`] 组成。
 ///
 /// 字段保持私有，可通过 [`DateTime::date`] 和 [`DateTime::time`] 分别取得日期
-/// 与时刻。`DateTime` 不带时区，表示该日期下的本地钟表时间。
+/// 与时刻。`DateTime` 不带时区，只表示民用钟表时间，本身不指定时区；Unix
+/// 时间戳转换方法会把字段按 UTC 解释，详见模块说明。
 ///
 /// # 示例
 ///
@@ -292,6 +300,133 @@ impl DateTime {
     pub fn whole_days_until(self, other: Self) -> Option<i128> {
         self.millis_until(other)
             .map(|millis| millis / MILLIS_PER_DAY)
+    }
+
+    /// 从 Unix 时间戳（自 1970-01-01 00:00:00 UTC 起的秒数）构造日期时间。
+    ///
+    /// 返回值的日期、时刻字段是 **UTC 民用时间**，而非当前系统时区或任何本地
+    /// 时区的时间。Unix 时间戳表示绝对时刻，同一时刻在所有时区的 Unix 时间戳
+    /// 都相同；本方法不读取系统时区，也不做夏令时换算。
+    ///
+    /// 日期按 [`Date`] 的混合历规则还原：1582-10-15 及以后使用格里高利历，
+    /// 1582-10-04 及以前使用儒略历，改历跳过的日期不会出现。负的 `seconds`
+    /// 表示 1970 年之前。时间戳超出可表示年份范围或对应年份 0 时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// assert_eq!(
+    ///     DateTime::from_unix_seconds(0),
+    ///     Some(DateTime::from_ymd_hms(1970, 1, 1, 0, 0, 0).unwrap())
+    /// );
+    /// assert_eq!(
+    ///     DateTime::from_unix_seconds(1_767_225_600),
+    ///     Some(DateTime::from_ymd_hms(2026, 1, 1, 0, 0, 0).unwrap())
+    /// );
+    /// assert_eq!(
+    ///     DateTime::from_unix_seconds(-1),
+    ///     Some(DateTime::from_ymd_hms(1969, 12, 31, 23, 59, 59).unwrap())
+    /// );
+    /// ```
+    pub fn from_unix_seconds(seconds: i64) -> Option<Self> {
+        Self::from_unix_millis_i128(i128::from(seconds) * MILLIS_PER_SECOND)
+    }
+
+    /// 从 Unix 时间戳（自 1970-01-01 00:00:00 UTC 起的毫秒数）构造日期时间。
+    ///
+    /// 字段同样按 UTC 解释；负数表示 1970 年之前，并使用欧几里得除余处理跨日。
+    /// 例如 `-1` 对应 1969-12-31 23:59:59.999。日期规则及非法输入返回 `None`
+    /// 的约定与 [`DateTime::from_unix_seconds`] 相同。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// assert_eq!(
+    ///     DateTime::from_unix_millis(-1),
+    ///     Some(DateTime::from_ymd_hms_millis(1969, 12, 31, 23, 59, 59, 999).unwrap())
+    /// );
+    /// assert_eq!(
+    ///     DateTime::from_unix_millis(1_767_225_600_000),
+    ///     Some(DateTime::from_ymd_hms(2026, 1, 1, 0, 0, 0).unwrap())
+    /// );
+    /// ```
+    pub fn from_unix_millis(millis: i64) -> Option<Self> {
+        Self::from_unix_millis_i128(i128::from(millis))
+    }
+
+    /// 把当前日期时间按 UTC 解释，返回自 1970-01-01 00:00:00 UTC 起的整秒数。
+    ///
+    /// 同一时刻在所有时区的 Unix 时间戳相同；本方法不读取系统本地时区，也不做
+    /// 夏令时换算。字段带毫秒时向负无穷方向取整：例如
+    /// `1969-12-31 23:59:59.999` 返回 `-1`，`1970-01-01 00:00:00.999` 返回 `0`。
+    /// 任一日期或时刻非法（含年份 0）时返回 `None`；合法的 `i32` 年份范围内，
+    /// 秒数总能由 `i64` 容纳。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let epoch = DateTime::from_ymd_hms(1970, 1, 1, 0, 0, 0).unwrap();
+    /// assert_eq!(epoch.unix_seconds(), Some(0));
+    /// let before_epoch =
+    ///     DateTime::from_ymd_hms_millis(1969, 12, 31, 23, 59, 59, 999).unwrap();
+    /// assert_eq!(before_epoch.unix_seconds(), Some(-1));
+    /// ```
+    pub fn unix_seconds(self) -> Option<i64> {
+        let millis = self.unix_millis_i128()?;
+        i64::try_from(millis.div_euclid(MILLIS_PER_SECOND)).ok()
+    }
+
+    /// 把当前日期时间按 UTC 解释，返回自 1970-01-01 00:00:00 UTC 起的毫秒数。
+    ///
+    /// UTC 解释和时区约定与 [`DateTime::unix_seconds`] 相同。任一日期或时刻
+    /// 非法时返回 `None`；合法日期对应的时间戳若超出 `i64` 范围也返回 `None`。
+    /// `unix_seconds` 的 `i64` 可覆盖完整 `i32` 年份范围，但 `unix_millis` 的
+    /// `i64` 只覆盖该范围的中间部分；需要全范围毫秒差时可使用
+    /// [`DateTime::millis_until`]（返回 `i128`）。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let epoch = DateTime::from_ymd_hms(1970, 1, 1, 0, 0, 0).unwrap();
+    /// assert_eq!(epoch.unix_millis(), Some(0));
+    /// let one_millis_after =
+    ///     DateTime::from_ymd_hms_millis(1970, 1, 1, 0, 0, 0, 1).unwrap();
+    /// assert_eq!(one_millis_after.unix_millis(), Some(1));
+    /// ```
+    pub fn unix_millis(self) -> Option<i64> {
+        i64::try_from(self.unix_millis_i128()?).ok()
+    }
+
+    /// 把自 Unix epoch 起的带符号毫秒数还原为按 UTC 解释的日期时间。
+    fn from_unix_millis_i128(millis: i128) -> Option<Self> {
+        let days = i64::try_from(millis.div_euclid(MILLIS_PER_DAY)).ok()?;
+        let millis_of_day = millis.rem_euclid(MILLIS_PER_DAY) as u32;
+        let (year, month, day) = civil::civil_from_days(days)?;
+        let time = Time::from_millis_of_day(millis_of_day)?;
+        Some(Self::new(Date::new(year, month, day), time))
+    }
+
+    /// 把当前日期时间按 UTC 解释，换算成自 Unix epoch 起的带符号毫秒数。
+    fn unix_millis_i128(self) -> Option<i128> {
+        if !self.is_valid() {
+            return None;
+        }
+        let days = civil::days_from_civil(
+            self.date.year,
+            u32::from(self.date.month),
+            u32::from(self.date.day),
+        );
+        i128::from(days)
+            .checked_mul(MILLIS_PER_DAY)?
+            .checked_add(i128::from(self.time.millis_of_day()?))
     }
 
     /// 校验当前日期时间后，仅替换日期部分并将结果重新包装回 `DateTime`。
@@ -881,5 +1016,135 @@ mod tests {
             assert_eq!(until(invalid_time, valid), None);
             assert_eq!(until(valid, invalid_time), None);
         }
+    }
+
+    /// `from_unix_seconds` 按 UTC 民用时间还原 Unix 秒：覆盖 epoch、正负时间戳、
+    /// 1582 年改历前后连续的两天；年份 0 和超出 i32 年份范围的输入返回 `None`。
+    #[test]
+    fn test_from_unix_seconds() {
+        assert_eq!(
+            DateTime::from_unix_seconds(0),
+            Some(at(1970, 1, 1, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_seconds(1_767_225_600),
+            Some(at(2026, 1, 1, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_seconds(-1),
+            Some(at(1969, 12, 31, 23, 59, 59, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_seconds(-12_219_379_200),
+            Some(at(1582, 10, 4, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_seconds(-12_219_292_800),
+            Some(at(1582, 10, 15, 0, 0, 0, 0))
+        );
+
+        let first_day_of_year_one = crate::calendar::civil::days_from_civil(1, 1, 1);
+        let year_zero_seconds = (first_day_of_year_one - 1) * 86_400;
+        assert_eq!(DateTime::from_unix_seconds(year_zero_seconds), None);
+        assert_eq!(DateTime::from_unix_seconds(i64::MIN), None);
+        assert_eq!(DateTime::from_unix_seconds(i64::MAX), None);
+    }
+
+    /// `from_unix_millis` 保留毫秒并正确处理 1970 年前的负时间戳：`-1` 是
+    /// 1969-12-31 23:59:59.999；同时验证跨日、改历边界、年份 0 以及 i64 极值往返。
+    #[test]
+    fn test_from_unix_millis() {
+        assert_eq!(
+            DateTime::from_unix_millis(0),
+            Some(at(1970, 1, 1, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_millis(-1),
+            Some(at(1969, 12, 31, 23, 59, 59, 999))
+        );
+        assert_eq!(
+            DateTime::from_unix_millis(999),
+            Some(at(1970, 1, 1, 0, 0, 0, 999))
+        );
+        assert_eq!(
+            DateTime::from_unix_millis(86_400_000),
+            Some(at(1970, 1, 2, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_millis(-86_400_000),
+            Some(at(1969, 12, 31, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_millis(-12_219_379_200_000),
+            Some(at(1582, 10, 4, 0, 0, 0, 0))
+        );
+        assert_eq!(
+            DateTime::from_unix_millis(-12_219_292_800_000),
+            Some(at(1582, 10, 15, 0, 0, 0, 0))
+        );
+
+        let first_day_of_year_one = crate::calendar::civil::days_from_civil(1, 1, 1);
+        let year_zero_millis = (first_day_of_year_one - 1) * 86_400_000;
+        assert_eq!(DateTime::from_unix_millis(year_zero_millis), None);
+
+        let max = DateTime::from_unix_millis(i64::MAX).unwrap();
+        assert_eq!(max.unix_millis(), Some(i64::MAX));
+        let min = DateTime::from_unix_millis(i64::MIN).unwrap();
+        assert_eq!(min.unix_millis(), Some(i64::MIN));
+    }
+
+    /// `unix_seconds` 把字段按 UTC 解释：覆盖 epoch、正负值、毫秒向负无穷取整、
+    /// 1582 年改历边界和非法输入；全 i32 年内合法值的秒数都能放入 i64。
+    #[test]
+    fn test_unix_seconds() {
+        assert_eq!(at(1970, 1, 1, 0, 0, 0, 0).unix_seconds(), Some(0));
+        assert_eq!(
+            at(2026, 1, 1, 0, 0, 0, 0).unix_seconds(),
+            Some(1_767_225_600)
+        );
+        assert_eq!(at(1969, 12, 31, 23, 59, 59, 0).unix_seconds(), Some(-1));
+        assert_eq!(at(1969, 12, 31, 23, 59, 59, 999).unix_seconds(), Some(-1));
+        assert_eq!(at(1970, 1, 1, 0, 0, 0, 999).unix_seconds(), Some(0));
+        assert_eq!(
+            at(1582, 10, 4, 0, 0, 0, 0).unix_seconds(),
+            Some(-12_219_379_200)
+        );
+        assert_eq!(
+            at(1582, 10, 15, 0, 0, 0, 0).unix_seconds(),
+            Some(-12_219_292_800)
+        );
+
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).unix_seconds(), None);
+        assert_eq!(at(0, 1, 1, 0, 0, 0, 0).unix_seconds(), None);
+        assert_eq!(at(2024, 1, 1, 24, 0, 0, 0).unix_seconds(), None);
+        assert!(at(i32::MIN, 1, 1, 0, 0, 0, 0).unix_seconds().is_some());
+        assert!(at(i32::MAX, 12, 31, 23, 59, 59, 0).unix_seconds().is_some());
+    }
+
+    /// `unix_millis` 返回带符号的 Unix 毫秒数：覆盖 epoch、1970 年前一天末、
+    /// 改历边界、非法输入，以及合法日期超出 i64 毫秒范围时返回 `None`。
+    #[test]
+    fn test_unix_millis() {
+        assert_eq!(at(1970, 1, 1, 0, 0, 0, 0).unix_millis(), Some(0));
+        assert_eq!(at(1970, 1, 1, 0, 0, 0, 1).unix_millis(), Some(1));
+        assert_eq!(
+            at(2026, 1, 1, 0, 0, 0, 0).unix_millis(),
+            Some(1_767_225_600_000)
+        );
+        assert_eq!(at(1969, 12, 31, 23, 59, 59, 999).unix_millis(), Some(-1));
+        assert_eq!(
+            at(1582, 10, 4, 0, 0, 0, 0).unix_millis(),
+            Some(-12_219_379_200_000)
+        );
+        assert_eq!(
+            at(1582, 10, 15, 0, 0, 0, 0).unix_millis(),
+            Some(-12_219_292_800_000)
+        );
+
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).unix_millis(), None);
+        assert_eq!(at(0, 1, 1, 0, 0, 0, 0).unix_millis(), None);
+        assert_eq!(at(2024, 1, 1, 24, 0, 0, 0).unix_millis(), None);
+        assert_eq!(at(i32::MIN, 1, 1, 0, 0, 0, 0).unix_millis(), None);
+        assert_eq!(at(i32::MAX, 12, 31, 23, 59, 59, 999).unix_millis(), None);
     }
 }
