@@ -2,10 +2,10 @@
 //!
 //! 本模块的 [`Date`] 按历史上实际施行的历法解释年月日：1582-10-15 及以后
 //! 使用格里高利历，1582-10-04 及以前使用儒略历，1582-10-05 至 1582-10-14
-//! 是改历时被跳过的日期，不合法；年份 0 也不是合法年份。支持日期加减、
-//! 日期比较以及计算两个日期之间的天数差。加减方法在输入非法、结果超出
-//! `Date` 可表示范围或结果年份为 0 时返回 `None`。[`Date`] 按 `year`、
-//! `month`、`day` 的字典序实现比较。
+//! 是改历时被跳过的日期，不合法；年份 0 也不是合法年份。可用
+//! [`Date::is_valid`] 判断日期是否合法，也支持日期加减、日期比较以及计算两个
+//! 日期之间的天数差。加减方法在输入非法、结果超出 `Date` 可表示范围或结果
+//! 年份为 0 时返回 `None`。[`Date`] 按 `year`、`month`、`day` 的字典序实现比较。
 
 use crate::calendar::civil;
 
@@ -34,6 +34,26 @@ pub struct Date {
 }
 
 impl Date {
+    /// 判断当前日期是否为合法的混合历日期。
+    ///
+    /// 年份 0、非法月份或日号，以及 1582-10-05 至 1582-10-14 的改历空档返回
+    /// `false`。1582-10-04 及以前按儒略历、1582-10-15 及以后按格里高利历的
+    /// 闰年规则判断。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Date;
+    ///
+    /// assert!(Date { year: 1582, month: 10, day: 4 }.is_valid());
+    /// assert!(!Date { year: 1582, month: 10, day: 5 }.is_valid());
+    /// assert!(Date { year: 1582, month: 10, day: 15 }.is_valid());
+    /// assert!(!Date { year: 0, month: 1, day: 1 }.is_valid());
+    /// ```
+    pub fn is_valid(self) -> bool {
+        civil::is_valid_solar(self.year, self.month, self.day)
+    }
+
     /// 返回当前日期加上 `days` 个真实日历日后的日期；`days` 为负数表示向前减。
     ///
     /// 日期按历史上实际施行的儒略历/格里高利历换算，因此 1582-10-04 的下一天
@@ -148,6 +168,43 @@ mod tests {
         assert!(date(2024, 1, 1) < date(2024, 1, 2));
         assert!(date(2024, 1, 31) < date(2024, 2, 1));
         assert_eq!(date(2024, 1, 1), date(2024, 1, 1));
+    }
+
+    /// 日期合法性：覆盖普通日期、混合历闰年差异、1582 年改历空档、越界字段
+    /// 与年份 0。
+    #[test]
+    fn test_is_valid() {
+        assert!(date(2024, 2, 29).is_valid());
+        assert!(date(2023, 2, 28).is_valid());
+        assert!(!date(2023, 2, 29).is_valid());
+        assert!(!date(2024, 0, 1).is_valid());
+        assert!(!date(2024, 13, 1).is_valid());
+        assert!(!date(2024, 1, 0).is_valid());
+        assert!(!date(2024, 1, 32).is_valid());
+        assert!(!date(2024, 4, 31).is_valid());
+
+        // 1582 年及以前按儒略历，之后按格里高利历的闰年规则。
+        assert!(date(1500, 2, 29).is_valid());
+        assert!(date(1600, 2, 29).is_valid());
+        assert!(!date(1700, 2, 29).is_valid());
+        assert!(!date(1900, 2, 29).is_valid());
+        assert!(date(2000, 2, 29).is_valid());
+
+        // 1582 年 10 月 4 日和 15 日是改历空档两侧的合法边界。
+        assert!(date(1582, 10, 4).is_valid());
+        for day in 5..=14 {
+            assert!(!date(1582, 10, day).is_valid());
+        }
+        assert!(date(1582, 10, 15).is_valid());
+        assert!(date(1582, 10, 31).is_valid());
+        assert!(!date(1582, 10, 32).is_valid());
+        assert!(!date(1582, 9, 31).is_valid());
+
+        assert!(!date(0, 1, 1).is_valid());
+        assert!(!date(0, 2, 29).is_valid());
+        assert!(!date(0, 12, 31).is_valid());
+        assert!(date(i32::MIN, 1, 1).is_valid());
+        assert!(date(i32::MAX, 12, 31).is_valid());
     }
 
     /// 正反向天数平移：覆盖 0 天、普通跨日/跨月/跨年、闰年和平年、世纪年，

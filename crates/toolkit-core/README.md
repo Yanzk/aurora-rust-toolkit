@@ -226,6 +226,8 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   1582-10-15，而不是把格里高利历规则向前外推得到的日期；
 - `add_months` / `add_years` 按日历字段滚动，目标月没有对应日期时取该月最后一天；
   1582 年 10 月虽然跳过 5–14 日，月末仍是 31 日；
+- `Date::is_valid()` 判断日期是否合法，非法月份、日号、年份 0 以及改历空档均返回
+  `false`；
 - `days_until` 返回两个合法日期之间在混合历下实际相差的天数；该接口不校验输入，
   调用方应先保证日期合法；
 - 日干支 `calendar::ganzhi::day_ganzhi` 同样按这套混合历的连续日序计算。
@@ -234,11 +236,38 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
 use aurora_toolkit_core::calendar::date::Date;
 
 let previous = Date { year: 1582, month: 10, day: 4 };
+assert!(previous.is_valid());
+assert!(!Date { year: 1582, month: 10, day: 10 }.is_valid());
 assert_eq!(
     previous.add_days(1),
     Some(Date { year: 1582, month: 10, day: 15 })
 );
 assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
+```
+
+### `calendar::time` — 一天内的时刻
+
+`calendar::time::Time` 把“一天内的时刻”和日期分开，四个公开字段分别是
+`hour`（0–23）、`minute`（0–59）、`second`（0–59）和 `millisecond`（0–999）。
+
+- `Time::is_valid()` 判断字段是否在合法范围；
+- `Time::from_hms(hour, minute, second)` 按整秒构造，毫秒固定为 0，越界返回 `None`；
+- `Time::from_hms_millis(...)` 从时分秒毫秒构造合法时刻，越界返回 `None`；
+- `Time::from_millis_of_day(millis)` 把 `0..86_400_000` 的日内毫秒数转换为时刻，
+  越界返回 `None`；
+- `Time::millis_of_day()` 返回从 `00:00:00.000` 起的毫秒数，字段非法时返回 `None`；
+- `Time::millis_until(other)` 返回 `other - self` 的毫秒差，字段非法时返回 `None`；
+  它只表示同一天内的时间差，不处理跨午夜；
+- 不处理时区、夏令时或闰秒，`second` 不接受 60。
+
+```rust
+use aurora_toolkit_core::calendar::time::Time;
+
+let start = Time::from_hms(9, 30, 0).unwrap();
+let end = Time::from_hms_millis(10, 0, 0, 250).unwrap();
+assert_eq!(end.millis_of_day(), Some(36_000_250));
+assert_eq!(start.millis_until(end), Some(1_800_250));
+assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
 ```
 
 ### `calendar::lunar_calendar` — 农历日期计算
