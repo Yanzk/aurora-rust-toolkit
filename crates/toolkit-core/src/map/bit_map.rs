@@ -51,6 +51,8 @@ impl fmt::Display for BitMapError {
     }
 }
 
+impl std::error::Error for BitMapError {}
+
 /// 定长二进制位图，按 64 位一行存储。
 ///
 /// 通过 [`BitMap::try_new`] 创建，长度在创建后不可变。

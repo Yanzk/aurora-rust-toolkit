@@ -409,7 +409,7 @@ mod tests {
     /// 验证错误类型实现了标准错误 trait，并为不同失败原因提供可读信息。
     #[test]
     fn formats_system_uuid_errors() {
-        fn assert_error<T: std::error::Error>() {}
+        fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
         assert_error::<SystemUuidError>();
 
         assert_eq!(

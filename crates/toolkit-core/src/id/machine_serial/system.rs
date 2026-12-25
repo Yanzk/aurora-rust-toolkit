@@ -12,13 +12,13 @@
 //! 本接口不会回退到主板、机箱序列号或系统 UUID；需要 UUID 时请使用
 //! [`crate::id::system_uuid::get_system_uuid`]。
 
-use std::error::Error;
+use super::MachineSerialError;
 
 /// 获取本机的整机/系统序列号。
 ///
-/// 返回去除首尾空白后的非空格字符串；无有效值或当前平台不支持时返回错误信息。
-/// 不同平台的格式和大小写不保证一致。
-pub fn get_system_serial() -> Result<String, Box<dyn Error>> {
+/// 返回去除首尾空白后的非空格字符串；无有效值、读取失败或当前平台不支持时返回
+/// [`MachineSerialError`]。不同平台的格式和大小写不保证一致。
+pub fn get_system_serial() -> Result<String, MachineSerialError> {
     platform_impl::get_serial()
 }
 
@@ -57,30 +57,32 @@ fn parse_system_profiler(out: &str) -> Option<String> {
 
 #[cfg(target_os = "linux")]
 mod platform_impl {
+    use super::super::MachineSerialError;
     use super::super::common::{read_linux_dmidecode_serial, read_linux_sysfs_serial};
-    use std::error::Error;
 
     const SYSFS_PATH: &str = "/sys/class/dmi/id/product_serial";
     const DMIDECODE_FIELD: &str = "system-serial-number";
 
-    pub(super) fn get_serial() -> Result<String, Box<dyn Error>> {
+    pub(super) fn get_serial() -> Result<String, MachineSerialError> {
         if let Some(serial) = read_linux_sysfs_serial(SYSFS_PATH) {
             return Ok(serial);
         }
         if let Some(serial) = read_linux_dmidecode_serial(DMIDECODE_FIELD) {
             return Ok(serial);
         }
-        Err("Linux 下未能获取有效的系统序列号（sysfs product_serial 与 dmidecode system-serial-number 均无有效值）".into())
+        Err(MachineSerialError::Unavailable(
+            "Linux 下未能获取有效的系统序列号（sysfs product_serial 与 dmidecode system-serial-number 均无有效值）".into(),
+        ))
     }
 }
 
 #[cfg(target_os = "macos")]
 mod platform_impl {
+    use super::super::MachineSerialError;
     use super::super::common::{run_command, valid_serial};
     use super::{parse_ioreg_serial, parse_system_profiler};
-    use std::error::Error;
 
-    pub(super) fn get_serial() -> Result<String, Box<dyn Error>> {
+    pub(super) fn get_serial() -> Result<String, MachineSerialError> {
         if let Ok(out) = run_command("ioreg", &["-c", "IOPlatformExpertDevice", "-d", "2"])
             && let Some(val) = parse_ioreg_serial(&out)
             && let Some(serial) = valid_serial(&val)
@@ -95,18 +97,20 @@ mod platform_impl {
             return Ok(serial);
         }
 
-        Err("macOS 下未能获取有效的系统序列号（ioreg 与 system_profiler 均无有效值）".into())
+        Err(MachineSerialError::Unavailable(
+            "macOS 下未能获取有效的系统序列号（ioreg 与 system_profiler 均无有效值）".into(),
+        ))
     }
 }
 
 #[cfg(target_os = "windows")]
 mod platform_impl {
+    use super::super::MachineSerialError;
     use super::super::common::{
         query_windows_powershell, query_windows_registry, query_windows_wmic,
     };
-    use std::error::Error;
 
-    pub(super) fn get_serial() -> Result<String, Box<dyn Error>> {
+    pub(super) fn get_serial() -> Result<String, MachineSerialError> {
         // 1) 优先读取系统类中的 System Serial Number（SMBIOS Type 1）。
         if let Some(serial) = query_windows_powershell(
             "(Get-CimInstance -ClassName Win32_ComputerSystemProduct).IdentifyingNumber",
@@ -134,16 +138,18 @@ mod platform_impl {
             return Ok(serial);
         }
 
-        Err("Windows 下未能获取有效的系统序列号（PowerShell、wmic 与注册表均无有效值）".into())
+        Err(MachineSerialError::Unavailable(
+            "Windows 下未能获取有效的系统序列号（PowerShell、wmic 与注册表均无有效值）".into(),
+        ))
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod platform_impl {
-    use std::error::Error;
+    use super::super::MachineSerialError;
 
-    pub(super) fn get_serial() -> Result<String, Box<dyn Error>> {
-        Err("当前操作系统不支持获取系统序列号".into())
+    pub(super) fn get_serial() -> Result<String, MachineSerialError> {
+        Err(MachineSerialError::UnsupportedPlatform)
     }
 }
 

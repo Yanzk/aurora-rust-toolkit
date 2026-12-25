@@ -15,6 +15,20 @@ aurora-toolkit-core = "0.1"
 cargo add aurora-toolkit-core
 ```
 
+## 错误处理
+
+可恢复错误使用模块级错误枚举，而不是 `String` 或 `Box<dyn Error>`。目前
+`BitMapError`、`SystemUuidError`、`MachineSerialError` 和 `SnowflakeError`
+均实现 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播：
+
+```rust
+use aurora_toolkit_core::id::system_uuid::get_system_uuid;
+
+fn read_uuid() -> Result<String, Box<dyn std::error::Error>> {
+    Ok(get_system_uuid()?)
+}
+```
+
 ## 模块
 
 ### `map::bit_map` — 定长二进制位图
@@ -26,7 +40,8 @@ cargo add aurora-toolkit-core
 - 批量操作：`set_all` / `clear_all`；
 - 统计：`cardinality`、`is_all_clear`；
 - 查找：`next_set_bit` / `next_clear_bit`（向后），`previous_set_bit` / `previous_clear_bit`（向前）；
-- 调试打印：`print_binary` / `print_binary_range`。
+- 调试打印：`print_binary` / `print_binary_range`；
+- 错误类型：`BitMapError` 实现 `Display` 与 `std::error::Error`，可通过 `?` 传播。
 
 ```rust
 use aurora_toolkit_core::map::bit_map::BitMap;
@@ -103,14 +118,18 @@ match get_system_uuid() {
 
 
 方法说明：
-- `get_system_serial() -> Result<String, Box<dyn Error>>`：整机/系统
+- `get_system_serial() -> Result<String, MachineSerialError>`：整机/系统
   （System / Product）序列号；
-- `get_board_serial() -> Result<String, Box<dyn Error>>`：主板（Baseboard）序列号；
-- `get_chassis_serial() -> Result<String, Box<dyn Error>>`：机箱
+- `get_board_serial() -> Result<String, MachineSerialError>`：主板（Baseboard）序列号；
+- `get_chassis_serial() -> Result<String, MachineSerialError>`：机箱
   （Chassis / System Enclosure）序列号；
 - `is_placeholder(value: &str) -> bool`：判断空值、全 `0` / 全 `F`（可带分隔符）
   以及 `Default string`、`To Be Filled By O.E.M.`、`Not Applicable`、
   `No Serial Number` 等常见占位值。
+
+失败时返回 `MachineSerialError`：`UnsupportedPlatform` 表示当前平台不提供该来源的
+序列号，`Unavailable(String)` 表示调用方可以尝试其他来源或稍后重试，字符串中带有
+读取或外部命令失败的具体原因。错误类型实现 `Display` 与 `std::error::Error`。
 
 平台来源和回退顺序：
 
@@ -162,13 +181,13 @@ Twitter Snowflake 算法的 Rust 实现：生成 64 位、按时间有序且全�
 - 默认 epoch 为 `2020-01-01 00:00:00 UTC`（`1577808000000` 毫秒），41 位毫秒差值可用约 69 年；
 - `center_id` 与 `worker_id` 各 5 位，取值范围 `0..=31`，组合成 10 位节点 ID（最多 1024 个节点）；
 - 每个节点每毫秒最多生成 4096 个 ID，同一毫秒内序列号自增，用完后自动等待下一毫秒；
-- `next_id() -> Result<i64, String>` 生成单个 ID，`next_ids(num) -> Result<Vec<i64>, String>`
+- `next_id() -> Result<i64, SnowflakeError>` 生成单个 ID，`next_ids(num) -> Result<Vec<i64>, SnowflakeError>`
   批量生成恰好 `num` 个严格递增的 ID（可跨毫秒；`num = 0` 返回空 `Vec` 且不推进状态）；
 - `parse_timestamp(&self, id)` 返回绝对 Unix 毫秒时间戳（依赖当前实例的 `epoch`）；
   `Snowflake::parse_center_id(id)`、`parse_worker_id(id)`、`parse_node_id(id)`、
   `parse_sequence(id)` 分别解析 5 位数据中心 ID、5 位机器 ID、10 位节点 ID 与 12 位序列号；
 - `SnowflakeBuilder` 支持链式配置 `center_id` / `worker_id` / `epoch` / `time_offset` /
-  `random_limit`，`build()` 返回 `Result<Mutex<Snowflake>, String>`，便于多线程共享；
+  `random_limit`，`build()` 返回 `Result<Mutex<Snowflake>, SnowflakeError>`，便于多线程共享；
 - `time_offset` 默认 2000 毫秒：范围内的时钟回拨会沿用上一次的时间戳并继续递增序列号，
   超出范围则返回错误，避免生成重复 ID；
 - `random_limit` 默认 0（不随机）。设置为 2..=1023 后，新毫秒的起始序列号会在
@@ -178,6 +197,9 @@ Twitter Snowflake 算法的 Rust 实现：生成 64 位、按时间有序且全�
   派生且可预测，只用于打散奇偶性，**不是安全随机数**；
 - `build()` 会校验：`center_id` / `worker_id` 在 `0..=31`、`random_limit` 在 `0..=1023`，
   且 `epoch` 不晚于当前时间、当前时间相对 `epoch` 不超过 41 位毫秒差值。
+- 配置或生成失败时返回 `SnowflakeError`。可通过 `matches!` 区分
+  `InvalidWorkerId`、`InvalidCenterId`、`InvalidRandomLimit`、`EpochInFuture`、
+  `ClockMovedBackwards` 等变体，通过 `Display` 获取可读错误信息。
 
 ```rust
 use aurora_toolkit_core::id::snowflake::{Snowflake, SnowflakeBuilder};

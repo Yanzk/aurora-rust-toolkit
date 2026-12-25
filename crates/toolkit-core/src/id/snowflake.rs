@@ -55,7 +55,13 @@
 //!   部署时必须保证节点 ID 唯一。
 //! - 时钟回拨不超过 `time_offset`（默认 2 秒）时，会沿用上一次的时间戳并继续递增序列号；
 //!   超过该范围会返回错误，避免生成重复 ID。
+//!
+//! # 错误
+//!
+//! 配置或生成失败时返回 [`SnowflakeError`]。它实现了 `Display` 与
+//! `std::error::Error`，可以配合 `?` 向上传播，也可以通过枚举变体区分错误原因。
 
+use std::fmt;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -110,6 +116,134 @@ const SEQUENCE_MASK: u16 = (1 << SEQUENCE_BITS) - 1;
 /// 3074 个序列号可供连续分配，不会因随机起点过高而刚进入新毫秒就等待下一毫秒。
 const MAX_RANDOM_LIMIT: u16 = SEQUENCE_MASK / 4;
 
+/// Snowflake 生成与配置过程中可能出现的错误。
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum SnowflakeError {
+    /// 系统时钟早于 `UNIX_EPOCH`，无法取得当前毫秒时间戳。
+    SystemClockBeforeUnixEpoch(String),
+    /// 检测到时钟回拨，且回拨量超过允许的 `time_offset`。
+    ClockMovedBackwards {
+        /// 时钟回拨的毫秒数。
+        drift_ms: u64,
+        /// 配置允许的最大回拨毫秒数。
+        allowed_ms: u64,
+    },
+    /// 当前毫秒的序列号耗尽后，等待下一毫秒时检测到时钟回拨。
+    ClockMovedBackwardsWhileWaiting {
+        /// 时钟回拨的毫秒数。
+        drift_ms: u64,
+    },
+    /// 待生成 ID 的时间戳早于配置的 `epoch`。
+    TimestampBeforeEpoch {
+        /// 待生成 ID 的 Unix 毫秒时间戳。
+        timestamp: u64,
+        /// 配置的起始时间戳（Unix 毫秒）。
+        epoch: u64,
+    },
+    /// 时间戳相对 `epoch` 的差值超出 41 位范围。
+    TimestampOutOfRange {
+        /// 待生成 ID 的 Unix 毫秒时间戳。
+        timestamp: u64,
+        /// 配置的起始时间戳（Unix 毫秒）。
+        epoch: u64,
+    },
+    /// `center_id` 超出允许范围。
+    InvalidCenterId {
+        /// 调用方提供的值。
+        value: u16,
+        /// 允许的最大值。
+        max: u16,
+    },
+    /// `worker_id` 超出允许范围。
+    InvalidWorkerId {
+        /// 调用方提供的值。
+        value: u16,
+        /// 允许的最大值。
+        max: u16,
+    },
+    /// `random_limit` 超出允许范围。
+    InvalidRandomLimit {
+        /// 调用方提供的值。
+        value: u16,
+        /// 允许的最大值。
+        max: u16,
+    },
+    /// 配置的 `epoch` 晚于当前时间。
+    EpochInFuture {
+        /// 配置的起始时间戳（Unix 毫秒）。
+        epoch: u64,
+        /// 构建配置时的当前 Unix 毫秒时间戳。
+        now: u64,
+    },
+    /// 当前时间相对 `epoch` 的差值超出 41 位范围。
+    EpochOutOfRange {
+        /// 配置的起始时间戳（Unix 毫秒）。
+        epoch: u64,
+        /// 构建配置时的当前 Unix 毫秒时间戳。
+        now: u64,
+        /// 41 位毫秒差值能表示的最大值。
+        max_delta_ms: u64,
+    },
+}
+
+impl fmt::Display for SnowflakeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SystemClockBeforeUnixEpoch(reason) => {
+                write!(formatter, "system clock is before UNIX_EPOCH: {reason}")
+            }
+            Self::ClockMovedBackwards {
+                drift_ms,
+                allowed_ms,
+            } => write!(
+                formatter,
+                "clock moved backwards by {drift_ms} ms, exceeding the allowed {allowed_ms} ms"
+            ),
+            Self::ClockMovedBackwardsWhileWaiting { drift_ms } => write!(
+                formatter,
+                "clock moved backwards by {drift_ms} ms while waiting for the next millisecond"
+            ),
+            Self::TimestampBeforeEpoch { timestamp, epoch } => {
+                write!(
+                    formatter,
+                    "timestamp {timestamp} is before the epoch {epoch}"
+                )
+            }
+            Self::TimestampOutOfRange { timestamp, epoch } => write!(
+                formatter,
+                "timestamp {timestamp} exceeds the 41-bit range after epoch {epoch}"
+            ),
+            Self::InvalidCenterId { value, max } => {
+                write!(formatter, "invalid center_id: {value}, expected 0..={max}")
+            }
+            Self::InvalidWorkerId { value, max } => {
+                write!(formatter, "invalid worker_id: {value}, expected 0..={max}")
+            }
+            Self::InvalidRandomLimit { value, max } => {
+                write!(
+                    formatter,
+                    "invalid random_limit: {value}, expected 0..={max}"
+                )
+            }
+            Self::EpochInFuture { epoch, now } => write!(
+                formatter,
+                "invalid epoch: {epoch} is later than the current timestamp {now}"
+            ),
+            Self::EpochOutOfRange {
+                epoch,
+                now,
+                max_delta_ms,
+            } => write!(
+                formatter,
+                "invalid epoch: the current timestamp {now} is more than {max_delta_ms} ms after epoch {epoch}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SnowflakeError {}
+
 /// Snowflake ID 生成器。
 ///
 /// 每个实例对应一个节点（`center_id` + `worker_id`），生成的 ID 严格递增。
@@ -135,32 +269,31 @@ pub struct Snowflake {
 
 impl Snowflake {
     /// 获取当前 Unix 时间戳（毫秒）。
-    fn now_millis() -> Result<u64, String> {
+    fn now_millis() -> Result<u64, SnowflakeError> {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis() as u64)
-            .map_err(|error| format!("system clock is before UNIX_EPOCH: {error}"))
+            .map_err(|error| SnowflakeError::SystemClockBeforeUnixEpoch(error.to_string()))
     }
 
     /// 当前毫秒的序列号已用完时，自旋等待到下一个毫秒。
-    fn til_next_millis(last_timestamp: u64) -> Result<u64, String> {
+    fn til_next_millis(last_timestamp: u64) -> Result<u64, SnowflakeError> {
         loop {
             let timestamp = Self::now_millis()?;
             if timestamp > last_timestamp {
                 return Ok(timestamp);
             }
             if timestamp < last_timestamp {
-                return Err(format!(
-                    "clock moved backwards by {} ms while waiting for the next millisecond",
-                    last_timestamp - timestamp
-                ));
+                return Err(SnowflakeError::ClockMovedBackwardsWhileWaiting {
+                    drift_ms: last_timestamp - timestamp,
+                });
             }
             std::thread::yield_now();
         }
     }
 
     /// 根据当前系统时间计算新的时间戳并推进序列号。
-    fn next_timestamp(&mut self) -> Result<u64, String> {
+    fn next_timestamp(&mut self) -> Result<u64, SnowflakeError> {
         let now = Self::now_millis()?;
         self.next_timestamp_at(now)
     }
@@ -168,7 +301,7 @@ impl Snowflake {
     /// 使用给定的“当前时间”计算新的时间戳并推进序列号。
     ///
     /// 抽成独立方法便于用确定的时间值测试时钟回拨、跨毫秒重置等逻辑。
-    fn next_timestamp_at(&mut self, now: u64) -> Result<u64, String> {
+    fn next_timestamp_at(&mut self, now: u64) -> Result<u64, SnowflakeError> {
         let mut timestamp = now;
 
         if timestamp < self.last_timestamp {
@@ -177,10 +310,10 @@ impl Snowflake {
                 // 容忍指定范围内的回拨，沿用上一次的时间戳并继续递增序列号。
                 timestamp = self.last_timestamp;
             } else {
-                return Err(format!(
-                    "clock moved backwards by {drift} ms, exceeding the allowed {} ms",
-                    self.time_offset
-                ));
+                return Err(SnowflakeError::ClockMovedBackwards {
+                    drift_ms: drift,
+                    allowed_ms: self.time_offset,
+                });
             }
         }
 
@@ -208,18 +341,19 @@ impl Snowflake {
     /// 计算时间戳相对 `epoch` 的毫秒差值，并校验它能放入 41 位。
     ///
     /// 校验通过后差值一定能放入 `i64`，因此以 `i64` 返回，供拼装 ID 的位运算使用。
-    fn timestamp_delta(&self, timestamp: u64) -> Result<i64, String> {
-        let delta = timestamp.checked_sub(self.init_epoch).ok_or_else(|| {
-            format!(
-                "timestamp {timestamp} is before the epoch {}",
-                self.init_epoch
-            )
-        })?;
+    fn timestamp_delta(&self, timestamp: u64) -> Result<i64, SnowflakeError> {
+        let delta =
+            timestamp
+                .checked_sub(self.init_epoch)
+                .ok_or(SnowflakeError::TimestampBeforeEpoch {
+                    timestamp,
+                    epoch: self.init_epoch,
+                })?;
         if delta > TIMESTAMP_MASK as u64 {
-            return Err(format!(
-                "timestamp {timestamp} exceeds the 41-bit range after epoch {}",
-                self.init_epoch
-            ));
+            return Err(SnowflakeError::TimestampOutOfRange {
+                timestamp,
+                epoch: self.init_epoch,
+            });
         }
         Ok(delta as i64)
     }
@@ -228,7 +362,7 @@ impl Snowflake {
     ///
     /// 41 位时间戳差值、10 位节点 ID 与 12 位序列号共占 63 位，最高位恒为 0，
     /// 因此拼装结果一定能放入 `i64`。
-    fn compose_id(&self, timestamp: u64, sequence: u16) -> Result<i64, String> {
+    fn compose_id(&self, timestamp: u64, sequence: u16) -> Result<i64, SnowflakeError> {
         let delta = self.timestamp_delta(timestamp)?;
         let id = (delta << TIMESTAMP_LEFT_SHIFT)
             | (i64::from(self.node_id) << NODE_ID_SHIFT)
@@ -248,7 +382,7 @@ impl Snowflake {
     /// - 系统时钟早于 `UNIX_EPOCH` 或读取失败；
     /// - 时钟回拨超过 `time_offset`；
     /// - 当前时间早于配置的 `epoch`，或相对 `epoch` 超过 41 位毫秒差值可表示的范围。
-    pub fn next_id(&mut self) -> Result<i64, String> {
+    pub fn next_id(&mut self) -> Result<i64, SnowflakeError> {
         let timestamp = self.next_timestamp()?;
         self.compose_id(timestamp, self.sequence)
     }
@@ -261,7 +395,7 @@ impl Snowflake {
     /// # 错误
     ///
     /// 错误条件与 [`Snowflake::next_id`] 相同。
-    pub fn next_ids(&mut self, num: usize) -> Result<Vec<i64>, String> {
+    pub fn next_ids(&mut self, num: usize) -> Result<Vec<i64>, SnowflakeError> {
         if num == 0 {
             return Ok(Vec::new());
         }
@@ -339,16 +473,16 @@ fn random_sequence(timestamp: u64, limit: u16) -> u16 {
 }
 
 /// 校验 `epoch` 不晚于 `now`，且时间差能放入 41 位。
-fn validate_epoch(epoch: u64, now: u64) -> Result<(), String> {
+fn validate_epoch(epoch: u64, now: u64) -> Result<(), SnowflakeError> {
     if epoch > now {
-        return Err(format!(
-            "invalid epoch: {epoch} is later than the current timestamp {now}"
-        ));
+        return Err(SnowflakeError::EpochInFuture { epoch, now });
     }
     if now - epoch > TIMESTAMP_MASK as u64 {
-        return Err(format!(
-            "invalid epoch: the current timestamp is more than {TIMESTAMP_MASK} ms after epoch {epoch}"
-        ));
+        return Err(SnowflakeError::EpochOutOfRange {
+            epoch,
+            now,
+            max_delta_ms: TIMESTAMP_MASK as u64,
+        });
     }
     Ok(())
 }
@@ -468,24 +602,24 @@ impl SnowflakeBuilder {
     /// - `random_limit` 大于 1023；
     /// - `epoch` 晚于当前时间，或当前时间相对 `epoch` 已超出 41 位毫秒差值范围（约 69 年）；
     /// - 读取系统时间失败（系统时钟早于 `UNIX_EPOCH`）。
-    pub fn build(self) -> Result<Mutex<Snowflake>, String> {
+    pub fn build(self) -> Result<Mutex<Snowflake>, SnowflakeError> {
         if self.center_id > MAX_CENTER_ID {
-            return Err(format!(
-                "invalid center_id: {}, expected 0..={MAX_CENTER_ID}",
-                self.center_id
-            ));
+            return Err(SnowflakeError::InvalidCenterId {
+                value: self.center_id,
+                max: MAX_CENTER_ID,
+            });
         }
         if self.worker_id > MAX_WORKER_ID {
-            return Err(format!(
-                "invalid worker_id: {}, expected 0..={MAX_WORKER_ID}",
-                self.worker_id
-            ));
+            return Err(SnowflakeError::InvalidWorkerId {
+                value: self.worker_id,
+                max: MAX_WORKER_ID,
+            });
         }
         if self.random_limit > MAX_RANDOM_LIMIT {
-            return Err(format!(
-                "invalid random_limit: {}, expected 0..={MAX_RANDOM_LIMIT}",
-                self.random_limit
-            ));
+            return Err(SnowflakeError::InvalidRandomLimit {
+                value: self.random_limit,
+                max: MAX_RANDOM_LIMIT,
+            });
         }
 
         let now = Snowflake::now_millis()?;
@@ -521,6 +655,79 @@ mod tests {
             .expect("新建的互斥锁不应处于 poisoned 状态")
     }
 
+    /// 验证 [`SnowflakeError`] 的 trait 约束和用户可读的错误文本。
+    #[test]
+    fn snowflake_error_is_std_error_with_display() {
+        fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
+        assert_error::<SnowflakeError>();
+
+        let cases = [
+            (
+                SnowflakeError::SystemClockBeforeUnixEpoch("clock skew".to_owned()),
+                "system clock is before UNIX_EPOCH: clock skew",
+            ),
+            (
+                SnowflakeError::ClockMovedBackwards {
+                    drift_ms: 2001,
+                    allowed_ms: 2000,
+                },
+                "clock moved backwards by 2001 ms, exceeding the allowed 2000 ms",
+            ),
+            (
+                SnowflakeError::ClockMovedBackwardsWhileWaiting { drift_ms: 7 },
+                "clock moved backwards by 7 ms while waiting for the next millisecond",
+            ),
+            (
+                SnowflakeError::TimestampBeforeEpoch {
+                    timestamp: 100,
+                    epoch: 200,
+                },
+                "timestamp 100 is before the epoch 200",
+            ),
+            (
+                SnowflakeError::TimestampOutOfRange {
+                    timestamp: 100,
+                    epoch: 200,
+                },
+                "timestamp 100 exceeds the 41-bit range after epoch 200",
+            ),
+            (
+                SnowflakeError::InvalidCenterId { value: 32, max: 31 },
+                "invalid center_id: 32, expected 0..=31",
+            ),
+            (
+                SnowflakeError::InvalidWorkerId { value: 32, max: 31 },
+                "invalid worker_id: 32, expected 0..=31",
+            ),
+            (
+                SnowflakeError::InvalidRandomLimit {
+                    value: 1024,
+                    max: 1023,
+                },
+                "invalid random_limit: 1024, expected 0..=1023",
+            ),
+            (
+                SnowflakeError::EpochInFuture {
+                    epoch: 1_000,
+                    now: 900,
+                },
+                "invalid epoch: 1000 is later than the current timestamp 900",
+            ),
+            (
+                SnowflakeError::EpochOutOfRange {
+                    epoch: 1_000,
+                    now: 1_001,
+                    max_delta_ms: 500,
+                },
+                "invalid epoch: the current timestamp 1001 is more than 500 ms after epoch 1000",
+            ),
+        ];
+
+        for (error, expected) in cases {
+            assert_eq!(error.to_string(), expected);
+        }
+    }
+
     /// 验证默认配置和构建器的链式调用。
     #[test]
     fn builder_uses_defaults_and_chains() {
@@ -551,27 +758,24 @@ mod tests {
     /// 验证非法的节点 ID、随机上限会被拒绝，边界值可以通过。
     #[test]
     fn builder_rejects_invalid_parameters() {
-        assert!(
-            SnowflakeBuilder::new()
-                .worker_id(32)
-                .build()
-                .unwrap_err()
-                .contains("worker_id")
-        );
-        assert!(
-            SnowflakeBuilder::new()
-                .center_id(32)
-                .build()
-                .unwrap_err()
-                .contains("center_id")
-        );
-        assert!(
+        assert!(matches!(
+            SnowflakeBuilder::new().worker_id(32).build().unwrap_err(),
+            SnowflakeError::InvalidWorkerId { value: 32, max: 31 }
+        ));
+        assert!(matches!(
+            SnowflakeBuilder::new().center_id(32).build().unwrap_err(),
+            SnowflakeError::InvalidCenterId { value: 32, max: 31 }
+        ));
+        assert!(matches!(
             SnowflakeBuilder::new()
                 .random_limit(MAX_RANDOM_LIMIT + 1)
                 .build()
-                .unwrap_err()
-                .contains("random_limit")
-        );
+                .unwrap_err(),
+            SnowflakeError::InvalidRandomLimit {
+                value: 1024,
+                max: 1023
+            }
+        ));
 
         // 边界值应当可以通过：worker/center 最大 31，random_limit 最大 1023。
         assert!(
@@ -594,13 +798,13 @@ mod tests {
         assert!(validate_epoch(1_001, 1_000).is_err());
 
         let now = Snowflake::now_millis().unwrap();
-        assert!(
+        assert!(matches!(
             SnowflakeBuilder::new()
                 .epoch(now + 60_000)
                 .build()
-                .unwrap_err()
-                .contains("epoch")
-        );
+                .unwrap_err(),
+            SnowflakeError::EpochInFuture { epoch, .. } if epoch == now + 60_000
+        ));
     }
 
     /// 验证位布局常量与文档一致：1 + 41 + 5 + 5 + 12 = 64。
@@ -880,8 +1084,18 @@ mod tests {
         let last_before = snowflake.last_timestamp;
 
         let error = snowflake.next_timestamp_at(base - 2001).unwrap_err();
-        assert!(error.contains("clock moved backwards"), "{error}");
-        assert!(error.contains("2001"), "{error}");
+        assert!(matches!(
+            error,
+            SnowflakeError::ClockMovedBackwards {
+                drift_ms: 2001,
+                allowed_ms: 2000
+            }
+        ));
+        assert!(
+            error.to_string().contains("clock moved backwards"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("2001"), "{error}");
         assert_eq!(snowflake.sequence, sequence_before);
         assert_eq!(snowflake.last_timestamp, last_before);
 

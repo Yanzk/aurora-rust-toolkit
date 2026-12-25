@@ -21,6 +21,13 @@
 //! 返回值仅做 `trim`，不保证不同平台的格式或大小写一致；虚拟化、容器或
 //! 权限受限环境可能读不到值。序列号可能被虚拟机克隆或固件修改，不是稳定
 //! 唯一标识，也不应作为密码或安全凭证。
+//!
+//! # 错误
+//!
+//! 三个入口统一返回 [`MachineSerialError`]：`UnsupportedPlatform` 表示当前操作系统
+//! 不提供该来源的序列号，`Unavailable` 携带未读取到有效值或读取失败的具体原因。
+
+use std::fmt;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
 mod common;
@@ -32,6 +39,31 @@ pub mod system;
 pub use board::get_board_serial;
 pub use chassis::get_chassis_serial;
 pub use system::get_system_serial;
+
+/// 获取机器序列号时可能出现的错误。
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum MachineSerialError {
+    /// 当前操作系统不提供所请求来源的序列号。
+    ///
+    /// 包括不支持的平台，以及 macOS 下没有独立主板或机箱序列号的情况。
+    UnsupportedPlatform,
+    /// 没有读取到有效序列号，或读取接口、外部命令执行失败。
+    ///
+    /// 字符串中保存具体原因。
+    Unavailable(String),
+}
+
+impl fmt::Display for MachineSerialError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedPlatform => formatter.write_str("当前操作系统不支持获取该机器序列号"),
+            Self::Unavailable(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for MachineSerialError {}
 
 /// 判断一个值是否为无意义的占位序列号。
 ///
@@ -129,5 +161,21 @@ mod tests {
     fn macos_has_no_separate_board_or_chassis_serial() {
         assert!(get_board_serial().is_err());
         assert!(get_chassis_serial().is_err());
+    }
+
+    /// 验证机器序列号错误实现标准错误 trait，并保留失败原因。
+    #[test]
+    fn formats_machine_serial_errors() {
+        fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
+        assert_error::<MachineSerialError>();
+
+        assert_eq!(
+            MachineSerialError::UnsupportedPlatform.to_string(),
+            "当前操作系统不支持获取该机器序列号"
+        );
+        assert_eq!(
+            MachineSerialError::Unavailable("读取失败".to_owned()).to_string(),
+            "读取失败"
+        );
     }
 }

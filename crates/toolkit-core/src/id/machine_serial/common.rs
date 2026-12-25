@@ -1,9 +1,9 @@
-use super::is_placeholder;
-
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use std::error::Error;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use super::MachineSerialError;
+use super::is_placeholder;
 
 /// 去除首尾空白并过滤空值、占位值；有效时返回规范化后的序列号。
 pub(super) fn valid_serial(raw: &str) -> Option<String> {
@@ -16,12 +16,18 @@ pub(super) fn valid_serial(raw: &str) -> Option<String> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub(super) fn run_command(program: &str, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let output = Command::new(program).args(args).output()?;
+pub(super) fn run_command(program: &str, args: &[&str]) -> Result<String, MachineSerialError> {
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|error| MachineSerialError::Unavailable(format!("无法执行 {program}：{error}")))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        Err(format!("{program} 执行失败").into())
+        Err(MachineSerialError::Unavailable(format!(
+            "{program} 执行失败（退出状态：{}）",
+            output.status
+        )))
     }
 }
 

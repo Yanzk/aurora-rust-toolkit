@@ -1,6 +1,23 @@
 #[cfg(test)]
 mod tests {
-    use crate::map::bit_map::BitMap;
+    use crate::map::bit_map::{BitMap, BitMapError};
+
+    /// 验证位图错误实现标准错误 trait，并可读地描述失败原因。
+    #[test]
+    fn test_error_trait() {
+        fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
+        assert_error::<BitMapError>();
+
+        assert_eq!(
+            BitMap::try_new(0).unwrap_err().to_string(),
+            "InvalidArgument: Bitmap size cannot be 0"
+        );
+        let bm = BitMap::try_new(1).unwrap();
+        assert_eq!(
+            bm.get(1).unwrap_err().to_string(),
+            "OutOfBounds: Index out of bounds"
+        );
+    }
 
     // ========== try_new ==========
 
