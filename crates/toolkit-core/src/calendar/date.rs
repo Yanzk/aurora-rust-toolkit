@@ -3,17 +3,18 @@
 //! 本模块的 [`Date`] 按历史上实际施行的历法解释年月日：1582-10-15 及以后
 //! 使用格里高利历，1582-10-04 及以前使用儒略历，1582-10-05 至 1582-10-14
 //! 是改历时被跳过的日期，不合法；年份 0 也不是合法年份。可用
-//! [`Date::is_valid`] 判断日期是否合法，也支持日期加减、日期比较以及计算两个
-//! 日期之间的天数差。加减方法在输入非法、结果超出 `Date` 可表示范围或结果
-//! 年份为 0 时返回 `None`。[`Date`] 按 `year`、`month`、`day` 的字典序实现比较。
+//! [`Date::try_new`] 构造经过校验的日期，或用 [`Date::is_valid`] 判断已有日期
+//! 是否合法；也支持日期加减、日期比较以及计算两个日期之间的天数差。加减方法
+//! 在输入非法、结果超出 `Date` 可表示范围或结果年份为 0 时返回 `None`。
+//! [`Date`] 按 `year`、`month`、`day` 的字典序实现比较。
 
 use crate::calendar::civil;
 
 /// 公历日期（1582 年改历前按儒略历，之后按格里高利历）。
 ///
-/// 字段均为 `pub`，可以自由构造；日期是否合法由具体运算接口负责校验。
-/// 1582-10-05 至 1582-10-14 是改历被跳过的日期，年份 0 也不是合法年份，
-/// 两者都不属于合法日期。
+/// 字段均为 `pub`，可以自由构造；[`Date::new`] 不校验字段，[`Date::try_new`]
+/// 则只在日期合法时返回 `Some`。1582-10-05 至 1582-10-14 是改历被跳过的日期，
+/// 年份 0 也不是合法年份，两者都不属于合法日期。
 ///
 /// # 示例
 ///
@@ -34,6 +35,34 @@ pub struct Date {
 }
 
 impl Date {
+    /// 直接用年、月、日构造日期，不进行合法性校验。
+    ///
+    /// 等价于 `Date { year, month, day }`，允许构造出非法日期。若需要保证结果
+    /// 合法，请使用 [`Date::try_new`]，或在构造后调用 [`Date::is_valid`]。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Date;
+    ///
+    /// let date = Date::new(2024, 2, 29);
+    /// assert_eq!((date.year, date.month, date.day), (2024, 2, 29));
+    /// assert!(date.is_valid());
+    /// ```
+    pub fn new(year: i32, month: u8, day: u8) -> Self {
+        Self { year, month, day }
+    }
+
+    /// 校验年、月、日并构造日期；日期不合法时返回 `None`。
+    ///
+    /// 年份 0、非法月份或日号，以及 1582-10-05 至 1582-10-14 的改历空档都会
+    /// 返回 `None`。1582-10-04 及以前按儒略历、1582-10-15 及以后按格里高利历
+    /// 的闰年规则判断。
+    pub fn try_new(year: i32, month: u8, day: u8) -> Option<Self> {
+        let date = Self::new(year, month, day);
+        date.is_valid().then_some(date)
+    }
+
     /// 判断当前日期是否为合法的混合历日期。
     ///
     /// 年份 0、非法月份或日号，以及 1582-10-05 至 1582-10-14 的改历空档返回
@@ -159,6 +188,29 @@ mod tests {
 
     fn date(year: i32, month: u8, day: u8) -> Date {
         Date { year, month, day }
+    }
+
+    /// `Date::new` 原样保存字段但不校验，非法日期也能构造；`Date::try_new`
+    /// 对合法日期返回 `Some`，对年份 0、改历空档、不存在的月日返回 `None`。
+    #[test]
+    fn test_new_and_try_new() {
+        let leap_day = Date::new(2024, 2, 29);
+        assert_eq!((leap_day.year, leap_day.month, leap_day.day), (2024, 2, 29));
+        assert!(leap_day.is_valid());
+        assert_eq!(Date::try_new(2024, 2, 29), Some(leap_day));
+
+        let reform_before = Date::try_new(1582, 10, 4);
+        assert_eq!(reform_before, Some(date(1582, 10, 4)));
+        assert_eq!(Date::try_new(1582, 10, 15), Some(date(1582, 10, 15)));
+
+        let skipped = Date::new(1582, 10, 10);
+        assert_eq!((skipped.year, skipped.month, skipped.day), (1582, 10, 10));
+        assert!(!skipped.is_valid());
+        assert_eq!(Date::try_new(1582, 10, 10), None);
+        assert_eq!(Date::try_new(2023, 2, 29), None);
+        assert_eq!(Date::try_new(0, 1, 1), None);
+        assert_eq!(Date::try_new(2024, 0, 1), None);
+        assert_eq!(Date::try_new(2024, 1, 32), None);
     }
 
     /// 比较语义：`Date` 按派生出的 `(year, month, day)` 字典序判断先后与相等。

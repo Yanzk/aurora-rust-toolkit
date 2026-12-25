@@ -228,6 +228,8 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   1582 年 10 月虽然跳过 5–14 日，月末仍是 31 日；
 - `Date::is_valid()` 判断日期是否合法，非法月份、日号、年份 0 以及改历空档均返回
   `false`；
+- `Date::new(year, month, day)` 原样构造日期但不校验；`Date::try_new(year, month, day)`
+  校验后返回 `Option<Date>`，非法日期返回 `None`；
 - `days_until` 返回两个合法日期之间在混合历下实际相差的天数；该接口不校验输入，
   调用方应先保证日期合法；
 - 日干支 `calendar::ganzhi::day_ganzhi` 同样按这套混合历的连续日序计算。
@@ -237,6 +239,8 @@ use aurora_toolkit_core::calendar::date::Date;
 
 let previous = Date { year: 1582, month: 10, day: 4 };
 assert!(previous.is_valid());
+assert_eq!(Date::try_new(1582, 10, 4), Some(previous));
+assert_eq!(Date::try_new(1582, 10, 10), None);
 assert!(!Date { year: 1582, month: 10, day: 10 }.is_valid());
 assert_eq!(
     previous.add_days(1),
