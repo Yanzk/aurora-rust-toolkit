@@ -13,7 +13,12 @@
 
 - `map::bit_map`：定长二进制位图，支持按位读写、翻转、批量设置/清空、统计，以及向前/向后查找置位位与清零位。
 - `number::double_arith`：基于 `rust_decimal` 的 `f64` 精度运算，提供加、减、乘、除、舍入、取余、乘方、比较等操作，避免二进制浮点误差。
-- `encoding`：可逆文本编码工具，包含 Bitcoin Base58、RFC 4648 标准 Base64、URL 安全 Base64（Base64Url）与 RFC 2045 MIME Base64（Base64Mime）的编解码，以及各编码器共用的 `DecodeError` 与 `EncodingKind`。
+- `encoding::base16`：RFC 4648 §8 十六进制编解码，输出大写规范形式、每字节 2 字符，解码大小写不敏感、单行无填充。
+- `encoding::base58`：Bitcoin Base58 编解码，提供字节数组与 `u128` 整数两套接口，保留前导零，字母表排除易混淆字符。
+- `encoding::base64`：RFC 4648 标准 Base64 编解码，严格校验填充与末位规范位，字母表为 `+`/`/`。
+- `encoding::base64url`：RFC 4648 §5 URL 安全 Base64，字母表为 `-`/`_`，解码宽容接受带或不带填充两种形式。
+- `encoding::base64mime`：RFC 2045 MIME Base64，编码每行 76 字符、行末 CRLF，解码忽略行分隔与空白。
+- `encoding::error`：各编码器共用的 `DecodeError` 与 `EncodingKind` 错误类型。
 - `id::system_uuid`：获取当前计算机的系统 UUID，支持 Windows、Linux 和 macOS。
 - `id::machine_serial`：按硬件来源分别获取整机、主板、机箱序列号，各接口独立回退且支持占位值识别。
 - `id::snowflake`：Twitter Snowflake 分布式 ID 生成器，支持节点配置、批量生成与 ID 解析。

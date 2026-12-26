@@ -7,7 +7,8 @@
 //! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
-//! - [`encoding`]：可逆文本编码工具，包含 Bitcoin Base58 编码
+//! - [`encoding`]：可逆文本编码工具，包含 RFC 4648 §8 十六进制编码
+//!   [`base16`](encoding::base16)、Bitcoin Base58 编码
 //!   [`base58`](encoding::base58)、RFC 4648 标准 Base64 编码
 //!   [`base64`](encoding::base64)、URL 安全 Base64 编码
 //!   [`base64url`](encoding::base64url)、RFC 2045 MIME Base64 编码
@@ -78,6 +79,16 @@
 //!
 //! 生成的 ID 为 `i64`（值域 `0..=i64::MAX`），可直接存入有符号 `BIGINT` 列；
 //! 通过 JSON 提供给 JavaScript 时应序列化为字符串。
+//!
+//! ### Base16 编码
+//!
+//! ```
+//! use aurora_toolkit_core::encoding::base16::{decode_bytes, encode_bytes};
+//!
+//! assert_eq!(encode_bytes(b"foobar"), "666F6F626172");
+//! // 解码大小写不敏感（RFC 4648 §8）。
+//! assert_eq!(decode_bytes("666f6f626172"), Ok(b"foobar".to_vec()));
+//! ```
 //!
 //! ### Base58 编码
 //!

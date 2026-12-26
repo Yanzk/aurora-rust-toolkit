@@ -21,7 +21,7 @@ cargo add aurora-toolkit-core
 `BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError`、
 日历 ISO 解析共用的 `IsoError` 以及编码解码共用的 `DecodeError` 均实现
 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播。其中
-`DecodeError` 通过 `EncodingKind` 区分 Base58、Base62、Base64、Base64Url、Base64Mime 等编码格式：
+`DecodeError` 通过 `EncodingKind` 区分 Base16、Base58、Base62、Base64、Base64Url、Base64Mime 等编码格式：
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;
@@ -237,6 +237,30 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   SQLite 的 `INTEGER`），不要使用 32 位整数、浮点类型或整数位不足 19 位的 `DECIMAL`。
   通过 JSON 提供给 JavaScript 时应以字符串传输 ID（`Number` 的安全整数上限为
   `2^53 - 1`，无法精确表示大部分 Snowflake ID）。
+
+### `encoding::base16` — RFC 4648 Base 16 十六进制编码
+
+`encoding::base16` 是 RFC 4648 §8 的标准十六进制编解码，输出恒为单行、无填充：
+
+- `encode_bytes(input: &[u8]) -> String`：每个字节输出 2 个字符，字母表为规范大写
+  `0123456789ABCDEF`；按 §3.1 不添加换行、按 §8 无填充；空输入编码为空串；
+- `decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError>`：按 §8 **大小写不敏感**，
+  `a`–`f` 与 `A`–`F` 均可；按 §3.3 拒绝字母表之外的字符（含空白与 NUL）返回
+  `InvalidCharacter`（`index` 为字节下标、`byte` 为原始字节），全部合法但个数为奇数
+  返回 `InvalidLength`；空输入解码为空 `Vec`；无填充、无校验和。
+
+```rust
+use aurora_toolkit_core::encoding::base16::{decode_bytes, encode_bytes};
+
+assert_eq!(encode_bytes(b"foobar"), "666F6F626172");
+// 解码大小写不敏感
+assert_eq!(decode_bytes("666f6f626172"), Ok(b"foobar".to_vec()));
+// 奇数长度报错
+assert_eq!(
+    decode_bytes("abc").unwrap_err().to_string(),
+    "invalid base16 input length: 3 bytes"
+);
+```
 
 ### `encoding::base58` — Bitcoin Base58 编码
 
