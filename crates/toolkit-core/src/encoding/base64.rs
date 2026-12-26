@@ -14,6 +14,9 @@
 //! [`DecodeError::InvalidLength`]，非规范的未使用位返回
 //! [`DecodeError::NonCanonical`]。
 //!
+//! [`base64url`](crate::encoding::base64url) 复用本模块的编解码核心，仅替换
+//! 字母表并放宽填充规则。
+//!
 //! # Examples
 //!
 //! ```
@@ -29,16 +32,30 @@ use crate::encoding::error::{DecodeError, EncodingKind};
 /// RFC 4648 标准 Base64 字母表：`A`–`Z`、`a`–`z`、`0`–`9`、`+`、`/`。
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// 字符到 6 位数值的查找表；非法字节对应的值为 [`u8::MAX`]。
-const DECODE_TABLE: [u8; 256] = {
+/// 由字母表构建字符到 6 位数值的查找表；非法字节对应的值为 [`u8::MAX`]。
+///
+/// 标准 Base64 与 [`crate::encoding::base64url`] 各自持有一份查找表，共用本函数。
+pub(crate) const fn decode_table(alphabet: &[u8; 64]) -> [u8; 256] {
     let mut table = [u8::MAX; 256];
     let mut i = 0;
-    while i < ALPHABET.len() {
-        table[ALPHABET[i] as usize] = i as u8;
+    while i < alphabet.len() {
+        table[alphabet[i] as usize] = i as u8;
         i += 1;
     }
     table
-};
+}
+
+/// 标准 Base64 的解码查找表。
+const DECODE_TABLE: [u8; 256] = decode_table(ALPHABET);
+
+/// 解码时的填充策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Padding {
+    /// 要求输入长度是 4 的倍数（标准 Base64）。
+    Required,
+    /// `'='` 可省略；出现时按规范校验（Base64Url）。
+    Optional,
+}
 
 /// 将任意字节数组编码为 RFC 4648 标准 Base64 字符串。
 ///
@@ -57,6 +74,11 @@ const DECODE_TABLE: [u8; 256] = {
 /// assert_eq!(encode_bytes(b"foobar"), "Zm9vYmFy");
 /// ```
 pub fn encode_bytes(input: &[u8]) -> String {
+    encode_impl(input, ALPHABET)
+}
+
+/// 编码核心：按给定字母表把字节数组编码为 Base64 文本。
+pub(crate) fn encode_impl(input: &[u8], alphabet: &[u8; 64]) -> String {
     let mut encoded = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let first = u32::from(chunk[0]);
@@ -65,15 +87,15 @@ pub fn encode_bytes(input: &[u8]) -> String {
         let bits = (first << 16) | (second << 8) | third;
 
         // 一个量子最多 3 字节 = 24 位，右移后不会超过 6 位，因此索引恒在 0..64。
-        encoded.push(char::from(ALPHABET[((bits >> 18) & 0x3F) as usize]));
-        encoded.push(char::from(ALPHABET[((bits >> 12) & 0x3F) as usize]));
+        encoded.push(char::from(alphabet[((bits >> 18) & 0x3F) as usize]));
+        encoded.push(char::from(alphabet[((bits >> 12) & 0x3F) as usize]));
         encoded.push(if chunk.len() > 1 {
-            char::from(ALPHABET[((bits >> 6) & 0x3F) as usize])
+            char::from(alphabet[((bits >> 6) & 0x3F) as usize])
         } else {
             '='
         });
         encoded.push(if chunk.len() > 2 {
-            char::from(ALPHABET[(bits & 0x3F) as usize])
+            char::from(alphabet[(bits & 0x3F) as usize])
         } else {
             '='
         });
@@ -105,60 +127,93 @@ pub fn encode_bytes(input: &[u8]) -> String {
 /// assert_eq!(decode_bytes("Zm9vYmFy"), Ok(b"foobar".to_vec()));
 /// ```
 pub fn decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError> {
+    decode_impl(
+        input,
+        &DECODE_TABLE,
+        EncodingKind::Base64,
+        Padding::Required,
+    )
+}
+
+/// 解码核心：按给定查找表与填充策略把 Base64 文本解码为字节数组。
+pub(crate) fn decode_impl(
+    input: &str,
+    table: &[u8; 256],
+    kind: EncodingKind,
+    padding: Padding,
+) -> Result<Vec<u8>, DecodeError> {
     let bytes = input.as_bytes();
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
-    if bytes.len() % 4 != 0 {
-        return Err(DecodeError::InvalidLength {
-            encoding: EncodingKind::Base64,
-            length: bytes.len(),
-        });
+
+    let pad_count = bytes.iter().rev().take_while(|&&byte| byte == b'=').count();
+    let data_len = bytes.len() - pad_count;
+
+    match padding {
+        // 标准 Base64：先要求总长是 4 的倍数，再校验填充位置。
+        Padding::Required => {
+            if bytes.len() % 4 != 0 {
+                return Err(DecodeError::InvalidLength {
+                    encoding: kind,
+                    length: bytes.len(),
+                });
+            }
+            if pad_count > 2 || bytes[..data_len].contains(&b'=') {
+                return Err(DecodeError::InvalidPadding { encoding: kind });
+            }
+        }
+        // Base64Url：填充可省略；出现时按规范校验（至多 2 个、仅在末尾、
+        // 总长是 4 的倍数），省略时数据长度对 4 取余不能为 1。
+        Padding::Optional => {
+            if pad_count > 2 || bytes[..data_len].contains(&b'=') {
+                return Err(DecodeError::InvalidPadding { encoding: kind });
+            }
+            let bad_length = if pad_count == 0 {
+                data_len % 4 == 1
+            } else {
+                bytes.len() % 4 != 0
+            };
+            if bad_length {
+                return Err(DecodeError::InvalidLength {
+                    encoding: kind,
+                    length: bytes.len(),
+                });
+            }
+        }
     }
 
-    let padding = bytes.iter().rev().take_while(|&&byte| byte == b'=').count();
-    if padding > 2 || bytes[..bytes.len() - padding].contains(&b'=') {
-        return Err(DecodeError::InvalidPadding {
-            encoding: EncodingKind::Base64,
-        });
-    }
-
-    let data_len = bytes.len() - padding;
     let mut decoded = Vec::with_capacity(data_len.div_ceil(4) * 3);
 
     let full_quanta = data_len / 4 * 4;
     let (quanta, _) = bytes[..full_quanta].as_chunks::<4>();
     for (quantum, chunk) in quanta.iter().enumerate() {
         let base = quantum * 4;
-        let first = decode_digit(chunk[0], base)?;
-        let second = decode_digit(chunk[1], base + 1)?;
-        let third = decode_digit(chunk[2], base + 2)?;
-        let fourth = decode_digit(chunk[3], base + 3)?;
+        let first = decode_digit(chunk[0], base, table, kind)?;
+        let second = decode_digit(chunk[1], base + 1, table, kind)?;
+        let third = decode_digit(chunk[2], base + 2, table, kind)?;
+        let fourth = decode_digit(chunk[3], base + 3, table, kind)?;
         decoded.push((first << 2) | (second >> 4));
         decoded.push(((second & 0x0F) << 4) | (third >> 2));
         decoded.push(((third & 0x03) << 6) | fourth);
     }
 
-    // 填充规则保证剩余量子只有 2 或 3 个字符；分别还原 1 或 2 个字节。
+    // 填充规则保证剩余量子只有 0、2 或 3 个字符；分别还原 0、1 或 2 个字节。
     match data_len - full_quanta {
         2 => {
-            let first = decode_digit(bytes[full_quanta], full_quanta)?;
-            let second = decode_digit(bytes[full_quanta + 1], full_quanta + 1)?;
+            let first = decode_digit(bytes[full_quanta], full_quanta, table, kind)?;
+            let second = decode_digit(bytes[full_quanta + 1], full_quanta + 1, table, kind)?;
             if second & 0x0F != 0 {
-                return Err(DecodeError::NonCanonical {
-                    encoding: EncodingKind::Base64,
-                });
+                return Err(DecodeError::NonCanonical { encoding: kind });
             }
             decoded.push(first << 2 | (second >> 4));
         }
         3 => {
-            let first = decode_digit(bytes[full_quanta], full_quanta)?;
-            let second = decode_digit(bytes[full_quanta + 1], full_quanta + 1)?;
-            let third = decode_digit(bytes[full_quanta + 2], full_quanta + 2)?;
+            let first = decode_digit(bytes[full_quanta], full_quanta, table, kind)?;
+            let second = decode_digit(bytes[full_quanta + 1], full_quanta + 1, table, kind)?;
+            let third = decode_digit(bytes[full_quanta + 2], full_quanta + 2, table, kind)?;
             if third & 0x03 != 0 {
-                return Err(DecodeError::NonCanonical {
-                    encoding: EncodingKind::Base64,
-                });
+                return Err(DecodeError::NonCanonical { encoding: kind });
             }
             decoded.push((first << 2) | (second >> 4));
             decoded.push(((second & 0x0F) << 4) | (third >> 2));
@@ -170,11 +225,16 @@ pub fn decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError> {
 }
 
 /// 查表将单个字节转换为 6 位数值；非法字节返回 [`DecodeError::InvalidCharacter`]。
-fn decode_digit(byte: u8, index: usize) -> Result<u8, DecodeError> {
-    let digit = DECODE_TABLE[usize::from(byte)];
+fn decode_digit(
+    byte: u8,
+    index: usize,
+    table: &[u8; 256],
+    kind: EncodingKind,
+) -> Result<u8, DecodeError> {
+    let digit = table[usize::from(byte)];
     if digit == u8::MAX {
         return Err(DecodeError::InvalidCharacter {
-            encoding: EncodingKind::Base64,
+            encoding: kind,
             index,
             byte,
         });

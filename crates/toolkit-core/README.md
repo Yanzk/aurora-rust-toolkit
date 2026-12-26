@@ -21,7 +21,7 @@ cargo add aurora-toolkit-core
 `BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError`、
 日历 ISO 解析共用的 `IsoError` 以及编码解码共用的 `DecodeError` 均实现
 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播。其中
-`DecodeError` 通过 `EncodingKind` 区分 Base58、Base62、Base64 等编码格式：
+`DecodeError` 通过 `EncodingKind` 区分 Base58、Base62、Base64、Base64Url 等编码格式：
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;
@@ -297,7 +297,7 @@ assert_eq!(
 ```
 
 `DecodeError` 与 `EncodingKind` 均标记了 `#[non_exhaustive]`，下游匹配时需要保留
-通配分支，以便后续增加 Base62、Base64URL 等编码类型时保持兼容。
+通配分支，以便后续增加 Base62 等编码类型时保持兼容。
 
 ### `encoding::base64` — RFC 4648 标准 Base64 编码
 
@@ -311,8 +311,8 @@ assert_eq!(
   （`InvalidPadding`），最后一个量子未使用的低位必须为 0（`NonCanonical`），
   字母表之外的字节返回 `InvalidCharacter`（`index` 按 UTF-8 字节计算）；
   不接受缺少填充的输入，也不跳过空白字符；
-- 需要 URL 安全字母表（`-`、`_`）或省略填充的场景请在上层自行处理，标准接口
-  保持严格。
+- 需要 URL 安全字母表（`-`、`_`）或省略填充的场景请改用 `encoding::base64url`，
+  标准接口保持严格。
 
 ```rust
 use aurora_toolkit_core::encoding::base64::{decode_bytes, encode_bytes};
@@ -326,6 +326,34 @@ assert_eq!(decode_bytes("Zm9vYmFy"), Ok(b"foobar".to_vec()));
 // 二进制数据与 `+`、`/` 字符
 assert_eq!(encode_bytes(&[0xfb, 0xff]), "+/8=");
 assert_eq!(decode_bytes("+/8="), Ok(vec![0xfb, 0xff]));
+```
+
+### `encoding::base64url` — RFC 4648 URL 安全 Base64 编码
+
+`encoding::base64url` 与 `encoding::base64` 共用编解码核心，差异只有两点：
+字母表把 `+`、`/` 替换为 `-`、`_`（结果可直接放进 URL 或文件名）；解码时 `'='`
+填充可省略——JWT、WebSocket 等常见实践不带填充，带填充时规则与标准 Base64 相同。
+
+- `encode_bytes(input: &[u8]) -> String`：与标准 Base64 相同，结果补齐到 4 的倍数、
+  末尾用 `'='` 填充；需要无填充输出（如 JOSE/JWT）时用 `trim_end_matches('=')`
+  去掉；
+- `decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError>`：**填充可省略**——
+  带不带 `'='` 都接受；带填充时至多 2 个、仅在末尾、总长为 4 的倍数
+  （`InvalidPadding` / `InvalidLength`），无填充时数据长度对 4 取余不能为 1；
+  最后一个量子未使用的低位必须为 0（`NonCanonical`），标准字母表的 `+`、`/`
+  在此非法（`InvalidCharacter`）；
+- 错误一律带 `EncodingKind::Base64Url` 标识，错误信息显示为 `base64url`。
+
+```rust
+use aurora_toolkit_core::encoding::base64url::{decode_bytes, encode_bytes};
+
+// URL 安全字母表：`-`、`_` 替换 `+`、`/`
+assert_eq!(encode_bytes(&[0xfb, 0xff]), "-_8=");
+assert_eq!(decode_bytes("-_8="), Ok(vec![0xfb, 0xff]));
+
+// 填充可省略，带不带 '=' 都能解码
+assert_eq!(decode_bytes("Zg"), Ok(b"f".to_vec()));
+assert_eq!(decode_bytes("Zg=="), Ok(b"f".to_vec()));
 ```
 
 ### `calendar::date` — 儒略历/格里高利历混合日期
