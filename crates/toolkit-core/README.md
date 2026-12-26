@@ -18,8 +18,9 @@ cargo add aurora-toolkit-core
 ## 错误处理
 
 可恢复错误使用模块级错误枚举，而不是 `String` 或 `Box<dyn Error>`。目前
-`BitMapError`、`SystemUuidError`、`MachineSerialError` 和 `SnowflakeError`
-均实现 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播：
+`BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError` 和
+日历 ISO 解析共用的 `IsoError` 均实现 `std::fmt::Display` 与
+`std::error::Error`，可直接用 `?` 传播：
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;
@@ -252,12 +253,17 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   `false`；
 - `Date::new(year, month, day)` 原样构造日期但不校验；`Date::try_new(year, month, day)`
   校验后返回 `Option<Date>`，非法日期返回 `None`；
+- `Date::parse_iso(&str)` 与 `Date::format_iso()` 使用统一的 ISO 8601 扩展格式：
+  解析支持四位年份或 `+`/`-` 后跟至少四位数字的扩展年份（如 `-0001`、`+10000`），
+  格式或年份范围不合法返回 `IsoError::InvalidFormat`，形式正确但日期不存在返回
+  `IsoError::InvalidDate`；`format_iso` 对非法日期返回 `None`。`IsoError` 实现
+  `Display + std::error::Error`；
 - `days_until` 返回两个合法日期之间在混合历下实际相差的天数；该接口不校验输入，
   调用方应先保证日期合法；
 - 日干支 `calendar::ganzhi::day_ganzhi` 同样按这套混合历的连续日序计算。
 
 ```rust
-use aurora_toolkit_core::calendar::date::Date;
+use aurora_toolkit_core::calendar::{date::Date, IsoError};
 
 let previous = Date { year: 1582, month: 10, day: 4 };
 assert!(previous.is_valid());
@@ -269,6 +275,18 @@ assert_eq!(
     Some(Date { year: 1582, month: 10, day: 15 })
 );
 assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
+assert_eq!(
+    Date::parse_iso("2024-02-29"),
+    Ok(Date::new(2024, 2, 29))
+);
+assert!(matches!(
+    Date::parse_iso("1582-10-10"),
+    Err(IsoError::InvalidDate)
+));
+assert_eq!(
+    Date::new(2024, 2, 29).format_iso().as_deref(),
+    Some("2024-02-29")
+);
 ```
 
 ### `calendar::time` — 一天内的时刻
@@ -277,6 +295,11 @@ assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
 `hour`（0–23）、`minute`（0–59）、`second`（0–59）和 `millisecond`（0–999）。
 
 - `Time::is_valid()` 判断字段是否在合法范围；
+- `Time::parse_iso(&str)` 与 `Time::format_iso()` 使用统一的 ISO 8601 扩展格式
+  `HH:MM:SS.mmm`（时、分、秒各两位，毫秒固定三位，毫秒为 0 也保留 `.000`）；
+  解析格式不合法返回 `IsoError::InvalidFormat`，字段越界返回 `IsoError::InvalidTime`。
+  `format_iso` 对非法时刻返回 `None`，输出可被 `parse_iso` 无损解析；两者均不包含
+  日期、时区或 `Z` 后缀；
 - `Time::from_hms(hour, minute, second)` 按整秒构造，毫秒固定为 0，越界返回 `None`；
 - `Time::from_hms_millis(...)` 从时分秒毫秒构造合法时刻，越界返回 `None`；
 - `Time::from_millis_of_day(millis)` 把 `0..86_400_000` 的日内毫秒数转换为时刻，
@@ -302,6 +325,8 @@ assert_eq!(start.seconds_until(end), Some(1_800));
 assert_eq!(start.minutes_until(end), Some(30));
 assert_eq!(start.hours_until(end), Some(0));
 assert_eq!(start.add_minutes(45).millis_of_day(), Some(36_900_000));
+assert_eq!(end.format_iso().as_deref(), Some("10:00:00.250"));
+assert_eq!(Time::parse_iso("10:00:00.250").unwrap(), end);
 assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
 ```
 
@@ -316,6 +341,12 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
 - `DateTime::from_ymd(year, month, day)` 构造当天 `00:00:00.000`；
   `from_ymd_hms(...)` 按整秒构造，`from_ymd_hms_millis(...)` 完整构造到毫秒；
 - `date()` / `time()` 分别取得日期和时刻；
+- `DateTime::parse_iso(&str)` 与 `DateTime::format_iso()` 使用统一的 ISO 8601
+  扩展格式 `YYYY-MM-DDTHH:MM:SS.mmm`，日期与时刻之间必须是大写 `T`，毫秒固定
+  三位，且不接受时区偏移或 `Z`。格式、日期、时刻错误分别返回
+  `IsoError::InvalidFormat`、`IsoError::InvalidDate`、`IsoError::InvalidTime`；
+  `format_iso` 对非法日期时间返回 `None`。`0001`–`9999` 使用四位年份，其他合法
+  年份使用带符号扩展年份（如 `-0001`、`+10000`），输出可被 `parse_iso` 无损解析；
 - `add_days` / `add_weeks` / `add_months` / `add_years` 只移动日期部分并保留时刻，
   规则与 `Date` 的对应方法一致（包括 1582 年改历空档和月末回退）；
 - `add_hours` / `add_minutes` / `add_seconds` / `add_millis` 接受有符号 `i64`，
@@ -350,6 +381,11 @@ assert_eq!(start.seconds_until(next), Some(3_600));
 assert_eq!(start.minutes_until(next), Some(60));
 assert_eq!(start.hours_until(next), Some(1));
 assert_eq!(start.whole_days_until(next), Some(0));
+assert_eq!(next.format_iso().as_deref(), Some("2024-02-29T00:30:00.000"));
+assert_eq!(
+    DateTime::parse_iso("2024-02-29T00:30:00.000").unwrap(),
+    next
+);
 
 let before_reform = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
 assert_eq!(

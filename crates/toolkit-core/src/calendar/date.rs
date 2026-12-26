@@ -7,8 +7,11 @@
 //! 是否合法；也支持日期加减、日期比较以及计算两个日期之间的天数差。加减方法
 //! 在输入非法、结果超出 `Date` 可表示范围或结果年份为 0 时返回 `None`。
 //! [`Date`] 按 `year`、`month`、`day` 的字典序实现比较。
+//! [`Date::parse_iso`] 与 [`Date::format_iso`] 使用统一的 ISO 8601 扩展格式，
+//! 解析错误为 [`IsoError`]。
 
 use crate::calendar::civil;
+use crate::calendar::iso::{self, IsoError};
 
 /// 公历日期（1582 年改历前按儒略历，之后按格里高利历）。
 ///
@@ -61,6 +64,76 @@ impl Date {
     pub fn try_new(year: i32, month: u8, day: u8) -> Option<Self> {
         let date = Self::new(year, month, day);
         date.is_valid().then_some(date)
+    }
+
+    /// 解析不带时区的 ISO 8601 扩展格式日期字符串。
+    ///
+    /// 年份可以写为四位 ASCII 数字（`0000`–`9999`），也可以写为 `+` 或 `-`
+    /// 后跟至少四位 ASCII 数字的扩展形式，例如 `+2024`、`-0001`、`+10000`；
+    /// 月份和日期必须各为两位 ASCII 数字，字段之间用 `-` 分隔。字符串不符合
+    /// 上述形式，或年份超出 [`Date`] 可表示的 `i32` 范围时返回
+    /// [`IsoError::InvalidFormat`]。
+    ///
+    /// 形式正确但年月日不合法时返回 [`IsoError::InvalidDate`]，包括年份 0、
+    /// 月日越界、不存在的闰日及 1582-10-05 至 1582-10-14 的改历空档。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::{date::Date, IsoError};
+    ///
+    /// let date = Date::parse_iso("2024-02-29").unwrap();
+    /// assert_eq!(date, Date::new(2024, 2, 29));
+    /// assert_eq!(
+    ///     Date::parse_iso("+10000-01-02"),
+    ///     Ok(Date::new(10_000, 1, 2))
+    /// );
+    /// assert!(matches!(
+    ///     Date::parse_iso("2024/02/29"),
+    ///     Err(IsoError::InvalidFormat)
+    /// ));
+    /// assert!(matches!(
+    ///     Date::parse_iso("1582-10-10"),
+    ///     Err(IsoError::InvalidDate)
+    /// ));
+    /// ```
+    pub fn parse_iso(input: &str) -> Result<Self, IsoError> {
+        let (year, month, day) = iso::parse_date(input)?;
+        let date = Self { year, month, day };
+        if date.is_valid() {
+            Ok(date)
+        } else {
+            Err(IsoError::InvalidDate)
+        }
+    }
+
+    /// 将合法日期格式化为不带时区的 ISO 8601 扩展格式。
+    ///
+    /// 年份在 `0001`–`9999` 时输出四位无符号年份，例如 `2024-02-29`；其他
+    /// 合法年份输出带符号的扩展年份，负数至少四位、正数至少五位，例如
+    /// `-0001-12-31`、`+10000-01-02`。月份和日期始终为两位 ASCII 数字。
+    /// [`Date::parse_iso`] 可以无损解析这些输出。
+    ///
+    /// 日期非法（含年份 0 和 1582-10-05 至 1582-10-14）时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Date;
+    ///
+    /// assert_eq!(
+    ///     Date::new(2024, 2, 29).format_iso().as_deref(),
+    ///     Some("2024-02-29")
+    /// );
+    /// assert_eq!(
+    ///     Date::new(-1, 12, 31).format_iso().as_deref(),
+    ///     Some("-0001-12-31")
+    /// );
+    /// assert_eq!(Date::new(1582, 10, 10).format_iso(), None);
+    /// ```
+    pub fn format_iso(self) -> Option<String> {
+        self.is_valid()
+            .then(|| iso::format_date(self.year, self.month, self.day))
     }
 
     /// 判断当前日期是否为合法的混合历日期。
@@ -211,6 +284,132 @@ mod tests {
         assert_eq!(Date::try_new(0, 1, 1), None);
         assert_eq!(Date::try_new(2024, 0, 1), None);
         assert_eq!(Date::try_new(2024, 1, 32), None);
+    }
+
+    /// `parse_iso` 解析 ISO 8601 扩展格式日期：覆盖闰日、混合历改历两侧、
+    /// 儒略历闰年、四位年份边界、带符号扩展年份以及 `i32` 年份极值。
+    #[test]
+    fn test_parse_iso() {
+        for (input, expected) in [
+            ("2024-02-29", date(2024, 2, 29)),
+            ("2023-12-31", date(2023, 12, 31)),
+            ("1500-02-29", date(1500, 2, 29)),
+            ("1582-10-04", date(1582, 10, 4)),
+            ("1582-10-15", date(1582, 10, 15)),
+            ("0001-01-01", date(1, 1, 1)),
+            ("9999-12-31", date(9999, 12, 31)),
+            ("+2024-02-29", date(2024, 2, 29)),
+            ("-0001-12-31", date(-1, 12, 31)),
+            ("+10000-01-02", date(10_000, 1, 2)),
+            ("+2147483647-12-31", date(i32::MAX, 12, 31)),
+            ("-2147483648-01-01", date(i32::MIN, 1, 1)),
+        ] {
+            assert_eq!(Date::parse_iso(input).unwrap(), expected);
+        }
+    }
+
+    /// `parse_iso` 的格式错误：长度不符、无符号年份不是四位、分隔符错误、
+    /// 带符号年份少于四位、年月日不是纯 ASCII 数字或年份溢出 `i32` 范围，
+    /// 都返回 `IsoError::InvalidFormat`。
+    #[test]
+    fn test_parse_iso_invalid_format() {
+        for input in [
+            "",
+            "2024-2-29",
+            "2024-02-9",
+            "2024/02/29",
+            "2024-02-29-",
+            "2024-02-29T00:00:00",
+            "abcd-02-29",
+            "2024-ab-29",
+            "2024-02-ab",
+            " 024-02-29",
+            "+024-02-29",
+            "-001-01-01",
+            "2024- 2-29",
+            "2024-é-29",
+            "10000-01-01",
+            "--2024-01-01",
+            "+-2024-01-01",
+            "+2147483648-01-01",
+            "-2147483649-01-01",
+            "2024-02-29T00:00:00.000",
+        ] {
+            assert!(
+                matches!(Date::parse_iso(input), Err(IsoError::InvalidFormat)),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    /// `parse_iso` 的日期错误：形式正确但年份 0、月日越界、不存在的闰日或
+    /// 1582 年改历空档都返回 `IsoError::InvalidDate`，包括带符号扩展年份。
+    #[test]
+    fn test_parse_iso_invalid_date() {
+        for input in [
+            "0000-01-01",
+            "-0000-01-01",
+            "2024-00-01",
+            "2024-13-01",
+            "2024-01-00",
+            "2024-01-32",
+            "2023-02-29",
+            "2024-04-31",
+            "1700-02-29",
+            "1582-10-05",
+            "1582-10-14",
+            "-0001-02-29",
+            "+10001-02-29",
+        ] {
+            assert!(
+                matches!(Date::parse_iso(input), Err(IsoError::InvalidDate)),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    /// `format_iso` 对合法日期输出四位普通年份或带符号扩展年份，始终补零到
+    /// 两位月日；输出可被 `parse_iso` 无损解析，非法日期返回 `None`。
+    #[test]
+    fn test_format_iso() {
+        for (date, expected) in [
+            (date(1, 1, 1), "0001-01-01"),
+            (date(2024, 2, 29), "2024-02-29"),
+            (date(1582, 10, 4), "1582-10-04"),
+            (date(1582, 10, 15), "1582-10-15"),
+            (date(9999, 12, 31), "9999-12-31"),
+            (date(-1, 12, 31), "-0001-12-31"),
+            (date(10_000, 1, 2), "+10000-01-02"),
+            (date(i32::MAX, 12, 31), "+2147483647-12-31"),
+            (date(i32::MIN, 1, 1), "-2147483648-01-01"),
+        ] {
+            let formatted = date.format_iso().unwrap();
+            assert_eq!(formatted, expected);
+            assert_eq!(Date::parse_iso(&formatted), Ok(date));
+        }
+
+        for invalid in [
+            date(0, 1, 1),
+            date(1582, 10, 10),
+            date(2023, 2, 29),
+            date(2024, 13, 1),
+        ] {
+            assert_eq!(invalid.format_iso(), None);
+        }
+    }
+
+    /// `Date::parse_iso` 返回的 `IsoError` 可以通过 `?` 转成
+    /// `Box<dyn std::error::Error>`，并保留统一的错误文案。
+    #[test]
+    fn test_parse_iso_error_question_mark() {
+        fn parse() -> Result<Date, Box<dyn std::error::Error>> {
+            Ok(Date::parse_iso("2024-02-29")?)
+        }
+        assert_eq!(parse().unwrap(), date(2024, 2, 29));
+        assert_eq!(
+            Date::parse_iso("1582-10-10").unwrap_err().to_string(),
+            "日期不合法"
+        );
     }
 
     /// 比较语义：`Date` 按派生出的 `(year, month, day)` 字典序判断先后与相等。

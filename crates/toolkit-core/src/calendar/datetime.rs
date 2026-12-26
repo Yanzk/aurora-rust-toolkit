@@ -4,6 +4,8 @@
 //! 时区的日期时间。日期部分沿用 [`Date`] 的规则：1582-10-04 及以前按儒略历，
 //! 1582-10-15 及以后按格里高利历；年份 0 与 1582-10-05 至 1582-10-14 不合法。
 //! [`DateTime::is_valid`] 会同时校验日期与时刻。
+//! [`DateTime::parse_iso`] 与 [`DateTime::format_iso`] 使用统一的 ISO 8601
+//! 扩展格式 `YYYY-MM-DDTHH:MM:SS.mmm`，解析错误为 [`IsoError`]。
 //!
 //! 日期加减只改变日期并保留时刻；时、分、秒、毫秒加减则沿时间线移动，跨过
 //! 午夜会自动进退位日期（不同于只在一天内回绕的 [`Time`] 加法），跨过 1582 年
@@ -22,6 +24,7 @@
 
 use crate::calendar::civil;
 use crate::calendar::date::Date;
+use crate::calendar::iso::{self, IsoError};
 use crate::calendar::time::Time;
 
 const MILLIS_PER_SECOND: i128 = 1_000;
@@ -130,6 +133,93 @@ impl DateTime {
     /// 时刻按 24 小时制校验，不接受闰秒；日期按混合历校验。
     pub fn is_valid(self) -> bool {
         self.date.is_valid() && self.time.is_valid()
+    }
+
+    /// 解析不带时区的 ISO 8601 扩展格式日期时间。
+    ///
+    /// 输入格式为 `YYYY-MM-DDTHH:MM:SS.mmm`，日期与时刻之间必须是一个大写
+    /// ASCII `T`。日期部分与时刻部分分别采用 [`Date::parse_iso`] 和
+    /// [`Time::parse_iso`] 的格式：年份可为普通的四位数字，也可使用带符号的
+    /// 扩展年份（如 `-0001`、`+10000`）；时刻必须保留三位毫秒。
+    ///
+    /// 缺少 `T` 或任一部分形式不合法时返回 [`IsoError::InvalidFormat`]；
+    /// 日期不存在（含年份 0 和 1582 年改历空档）时返回
+    /// [`IsoError::InvalidDate`]；时刻字段越界时返回 [`IsoError::InvalidTime`]。
+    /// 本方法不接受时区偏移、`Z` 后缀或小写 `t`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::{datetime::DateTime, IsoError};
+    ///
+    /// let date_time = DateTime::parse_iso("2024-02-29T09:05:07.008").unwrap();
+    /// assert_eq!(
+    ///     date_time,
+    ///     DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 8).unwrap()
+    /// );
+    /// assert!(matches!(
+    ///     DateTime::parse_iso("2024-02-29 09:05:07.008"),
+    ///     Err(IsoError::InvalidFormat)
+    /// ));
+    /// assert!(matches!(
+    ///     DateTime::parse_iso("1582-10-10T00:00:00.000"),
+    ///     Err(IsoError::InvalidDate)
+    /// ));
+    /// assert!(matches!(
+    ///     DateTime::parse_iso("2024-02-29T24:00:00.000"),
+    ///     Err(IsoError::InvalidTime)
+    /// ));
+    /// ```
+    pub fn parse_iso(input: &str) -> Result<Self, IsoError> {
+        let (date_part, time_part) = input.split_once('T').ok_or(IsoError::InvalidFormat)?;
+        let date = Date::parse_iso(date_part)?;
+        let time = Time::parse_iso(time_part)?;
+        Ok(Self::new(date, time))
+    }
+
+    /// 将合法日期时间格式化为不带时区的 ISO 8601 扩展格式。
+    ///
+    /// 格式为 `YYYY-MM-DDTHH:MM:SS.mmm`：日期与时刻之间使用大写 `T`，时刻固定
+    /// 两位并保留三位毫秒。输出不包含时区偏移或 `Z` 后缀，不表示 UTC 或本地
+    /// 时区中的绝对时刻。
+    ///
+    /// 常规年份按四位零填充（`0001`–`9999`）；超出四位范围的合法年份使用
+    /// ISO 8601 的带符号扩展年份：负数至少四位，正数至少五位，例如 `-0001`、
+    /// `+10000`。[`DateTime::parse_iso`] 可以无损解析这些输出。日期或时刻任一
+    /// 字段非法（含年份 0 和 1582-10-05 至 1582-10-14）时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let date_time = DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 8).unwrap();
+    /// assert_eq!(
+    ///     date_time.format_iso().as_deref(),
+    ///     Some("2024-02-29T09:05:07.008")
+    /// );
+    /// assert_eq!(
+    ///     DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59)
+    ///         .unwrap()
+    ///         .format_iso()
+    ///         .as_deref(),
+    ///     Some("1582-10-04T23:59:59.000")
+    /// );
+    /// ```
+    pub fn format_iso(self) -> Option<String> {
+        if !self.is_valid() {
+            return None;
+        }
+        Some(format!(
+            "{}T{}",
+            iso::format_date(self.date.year, self.date.month, self.date.day),
+            iso::format_time(
+                self.time.hour,
+                self.time.minute,
+                self.time.second,
+                self.time.millisecond,
+            )
+        ))
     }
 
     /// 给日期部分加上 `days` 个真实日历日，时刻保持不变；负数表示向前减。
@@ -526,6 +616,154 @@ mod tests {
         assert!(!at(2024, 1, 1, 0, 60, 0, 0).is_valid());
         assert!(!at(2024, 1, 1, 0, 0, 60, 0).is_valid());
         assert!(!at(2024, 1, 1, 0, 0, 0, 1_000).is_valid());
+    }
+
+    /// `parse_iso` 解析 `YYYY-MM-DDTHH:MM:SS.mmm`：覆盖闰日、改历两侧、
+    /// 年月日及时分秒毫秒补零、带符号扩展年份和 `i32` 年份极值；合法输入与
+    /// `format_iso` 的输出互为往返。
+    #[test]
+    fn test_parse_iso() {
+        for (input, expected) in [
+            ("2024-02-29T09:05:07.008", at(2024, 2, 29, 9, 5, 7, 8)),
+            ("1582-10-04T23:59:59.999", at(1582, 10, 4, 23, 59, 59, 999)),
+            ("1582-10-15T00:00:00.000", at(1582, 10, 15, 0, 0, 0, 0)),
+            ("0001-01-01T00:00:00.000", at(1, 1, 1, 0, 0, 0, 0)),
+            ("+10000-01-02T03:04:05.006", at(10_000, 1, 2, 3, 4, 5, 6)),
+            ("-0001-12-31T23:59:59.000", at(-1, 12, 31, 23, 59, 59, 0)),
+            (
+                "+2147483647-12-31T23:59:59.999",
+                at(i32::MAX, 12, 31, 23, 59, 59, 999),
+            ),
+            (
+                "-2147483648-01-01T00:00:00.000",
+                at(i32::MIN, 1, 1, 0, 0, 0, 0),
+            ),
+        ] {
+            assert_eq!(DateTime::parse_iso(input).unwrap(), expected);
+            assert_eq!(expected.format_iso().as_deref(), Some(input));
+        }
+    }
+
+    /// `parse_iso` 的格式错误：缺少大写 `T`、分隔符错误、日期或时刻不是
+    /// 固定宽度 ASCII 数字、缺少毫秒、带时区后缀、含空白或小写 `t`，
+    /// 都返回 `IsoError::InvalidFormat`。
+    #[test]
+    fn test_parse_iso_invalid_format() {
+        for input in [
+            "",
+            "2024-02-29",
+            "T09:05:07.008",
+            "2024-02-29T",
+            "2024-02-29t09:05:07.008",
+            "2024-02-29 09:05:07.008",
+            "2024-2-29T09:05:07.008",
+            "2024-02-29T9:05:07.008",
+            "2024-02-29T09:05:07",
+            "2024-02-29T09:05:07.",
+            "2024-02-29T09:05:07.008Z",
+            "2024-02-29T09:05:07.008+08:00",
+            "2024-02-29T09:05:07.008T00:00:00.000",
+            "2024-02-29T09:05:07.008 ",
+            " 2024-02-29T09:05:07.008",
+            "+10000-01-02T03:04:05.00",
+            "10000-01-02T03:04:05.006",
+        ] {
+            assert!(
+                matches!(DateTime::parse_iso(input), Err(IsoError::InvalidFormat)),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    /// `parse_iso` 的日期错误：形式正确但年份 0、改历空档、不存在的闰日或
+    /// 月日越界时返回 `IsoError::InvalidDate`，即使时刻部分合法。
+    #[test]
+    fn test_parse_iso_invalid_date() {
+        for input in [
+            "0000-01-01T00:00:00.000",
+            "-0000-01-01T00:00:00.000",
+            "1582-10-05T00:00:00.000",
+            "1582-10-14T23:59:59.999",
+            "2023-02-29T00:00:00.000",
+            "2024-04-31T00:00:00.000",
+            "-0001-02-29T00:00:00.000",
+        ] {
+            assert!(
+                matches!(DateTime::parse_iso(input), Err(IsoError::InvalidDate)),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    /// `parse_iso` 的时刻错误：日期和日期时间格式都正确，但小时 24、分钟或秒
+    /// 60（闰秒）以及各字段取最大值时返回 `IsoError::InvalidTime`。
+    #[test]
+    fn test_parse_iso_invalid_time() {
+        for input in [
+            "2024-02-29T24:00:00.000",
+            "2024-02-29T00:60:00.000",
+            "2024-02-29T00:00:60.000",
+            "2024-02-29T99:99:99.999",
+        ] {
+            assert!(
+                matches!(DateTime::parse_iso(input), Err(IsoError::InvalidTime)),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    /// `format_iso` 输出 `YYYY-MM-DDTHH:MM:SS.mmm`：覆盖闰日、时分秒毫秒补零、
+    /// 改历两侧、日末边界以及四位范围外的扩展年份；毫秒为 0 时保留 `.000`，
+    /// 输出可被 `parse_iso` 无损解析。
+    #[test]
+    fn test_format_iso() {
+        assert_eq!(
+            at(2024, 2, 29, 9, 5, 7, 8).format_iso().as_deref(),
+            Some("2024-02-29T09:05:07.008")
+        );
+        assert_eq!(
+            at(1582, 10, 4, 23, 59, 59, 999).format_iso().as_deref(),
+            Some("1582-10-04T23:59:59.999")
+        );
+        assert_eq!(
+            at(1582, 10, 15, 0, 0, 0, 0).format_iso().as_deref(),
+            Some("1582-10-15T00:00:00.000")
+        );
+        assert_eq!(
+            at(2024, 1, 1, 0, 0, 0, 0).format_iso().as_deref(),
+            Some("2024-01-01T00:00:00.000")
+        );
+        assert_eq!(
+            at(10_000, 1, 2, 3, 4, 5, 6).format_iso().as_deref(),
+            Some("+10000-01-02T03:04:05.006")
+        );
+        assert_eq!(
+            at(-1, 12, 31, 23, 59, 59, 0).format_iso().as_deref(),
+            Some("-0001-12-31T23:59:59.000")
+        );
+        assert_eq!(
+            at(i32::MAX, 12, 31, 23, 59, 59, 999)
+                .format_iso()
+                .as_deref(),
+            Some("+2147483647-12-31T23:59:59.999")
+        );
+        assert_eq!(
+            at(i32::MIN, 1, 1, 0, 0, 0, 0).format_iso().as_deref(),
+            Some("-2147483648-01-01T00:00:00.000")
+        );
+    }
+
+    /// `format_iso` 仅在日期和时刻都合法时返回字符串：改历空档、年份 0、
+    /// 非法日期和任一非法时刻都返回 `None`。
+    #[test]
+    fn test_format_iso_invalid() {
+        assert_eq!(at(1582, 10, 10, 0, 0, 0, 0).format_iso(), None);
+        assert_eq!(at(0, 1, 1, 0, 0, 0, 0).format_iso(), None);
+        assert_eq!(at(2023, 2, 29, 0, 0, 0, 0).format_iso(), None);
+        assert_eq!(at(2024, 1, 1, 24, 0, 0, 0).format_iso(), None);
+        assert_eq!(at(2024, 1, 1, 0, 60, 0, 0).format_iso(), None);
+        assert_eq!(at(2024, 1, 1, 0, 0, 60, 0).format_iso(), None);
+        assert_eq!(at(2024, 1, 1, 0, 0, 0, 1_000).format_iso(), None);
     }
 
     /// `try_new` 仅在日期和时刻都合法时成功；日期非法或时刻非法都返回 `None`。

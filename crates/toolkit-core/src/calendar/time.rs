@@ -6,6 +6,10 @@
 //! [`Time::from_hms_millis`] 与 [`Time::from_millis_of_day`] 构造合法值。
 //!
 //! 本类型只表示一天内的位置，不处理闰秒、时区、夏令时或跨午夜的时间差。
+//! [`Time::parse_iso`] 与 [`Time::format_iso`] 使用统一的 ISO 8601 扩展格式
+//! `HH:MM:SS.mmm`，解析错误为 [`IsoError`]。
+
+use crate::calendar::iso::{self, IsoError};
 
 const MILLIS_PER_SECOND: u32 = 1_000;
 const MILLIS_PER_MINUTE: u32 = 60 * MILLIS_PER_SECOND;
@@ -71,6 +75,69 @@ impl Time {
     /// ```
     pub const fn is_valid(self) -> bool {
         self.hour < 24 && self.minute < 60 && self.second < 60 && self.millisecond < 1_000
+    }
+
+    /// 解析 ISO 8601 扩展格式的时刻字符串 `HH:MM:SS.mmm`。
+    ///
+    /// 输入必须由 12 个 ASCII 字节组成：2 位小时、冒号、2 位分钟、冒号、2 位秒、
+    /// 小数点以及 3 位毫秒。格式不符合这一形式时返回
+    /// [`IsoError::InvalidFormat`]；形式正确但小时、分钟、秒或毫秒越界时返回
+    /// [`IsoError::InvalidTime`]，例如 `24:00:00.000` 和闰秒 `60` 都不合法。
+    ///
+    /// 本方法不接受省略毫秒的 `HH:MM:SS`、时区偏移或 `Z` 后缀。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::{time::Time, IsoError};
+    ///
+    /// let time = Time::parse_iso("09:05:07.008").unwrap();
+    /// assert_eq!(time, Time::from_hms_millis(9, 5, 7, 8).unwrap());
+    /// assert!(matches!(
+    ///     Time::parse_iso("09:05"),
+    ///     Err(IsoError::InvalidFormat)
+    /// ));
+    /// assert!(matches!(
+    ///     Time::parse_iso("24:00:00.000"),
+    ///     Err(IsoError::InvalidTime)
+    /// ));
+    /// ```
+    pub fn parse_iso(input: &str) -> Result<Self, IsoError> {
+        let (hour, minute, second, millisecond) = iso::parse_time(input)?;
+        let time = Self {
+            hour,
+            minute,
+            second,
+            millisecond,
+        };
+        if time.is_valid() {
+            Ok(time)
+        } else {
+            Err(IsoError::InvalidTime)
+        }
+    }
+
+    /// 将合法时刻格式化为 ISO 8601 扩展格式 `HH:MM:SS.mmm`。
+    ///
+    /// 小时、分钟、秒固定两位，毫秒固定三位并以 `.` 分隔；毫秒为 0 时也保留
+    /// `.000`，因此输出长度恒为 12 个 ASCII 字符。结果只表示一天内的民用时刻，
+    /// 不包含日期、时区偏移或 `Z` 后缀，不表示绝对时刻。字段非法时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::time::Time;
+    ///
+    /// let time = Time::from_hms_millis(9, 5, 7, 8).unwrap();
+    /// assert_eq!(time.format_iso().as_deref(), Some("09:05:07.008"));
+    /// assert_eq!(
+    ///     Time::from_hms(23, 59, 59).unwrap().format_iso().as_deref(),
+    ///     Some("23:59:59.000")
+    /// );
+    /// ```
+    pub fn format_iso(self) -> Option<String> {
+        self.is_valid()
+            .then(|| iso::format_time(self.hour, self.minute, self.second, self.millisecond))
     }
 
     /// 用给定的时、分、秒、毫秒构造时刻；任一字段越界时返回 `None`。
@@ -385,6 +452,66 @@ mod tests {
         }
     }
 
+    /// `parse_iso` 解析固定宽度的 `HH:MM:SS.mmm`：覆盖零点、各字段补零、
+    /// 普通毫秒和日末边界，并与按字段构造的时刻相等。
+    #[test]
+    fn test_parse_iso() {
+        for (input, expected) in [
+            ("00:00:00.000", time(0, 0, 0, 0)),
+            ("01:02:03.004", time(1, 2, 3, 4)),
+            ("09:05:07.008", time(9, 5, 7, 8)),
+            ("12:34:56.789", time(12, 34, 56, 789)),
+            ("23:59:59.000", time(23, 59, 59, 0)),
+            ("23:59:59.999", time(23, 59, 59, 999)),
+        ] {
+            assert_eq!(Time::parse_iso(input).unwrap(), expected);
+        }
+    }
+
+    /// `parse_iso` 的格式错误：长度不符、分隔符错误、数字字段宽度不足或不是
+    /// 纯 ASCII 数字（含正负号、空格和带时区后缀）都返回 `IsoError::InvalidFormat`。
+    #[test]
+    fn test_parse_iso_invalid_format() {
+        for input in [
+            "",
+            "09:05",
+            "9:05:07.008",
+            "09:5:07.008",
+            "09:05:7.008",
+            "09:05:07.8",
+            "09:05:07",
+            "09:05:07.0080",
+            "09-05-07.008",
+            "09:05:07,008",
+            "09:05:07.008Z",
+            "+9:05:07.008",
+            " 9:05:07.008",
+            "09:05:07.é08",
+        ] {
+            assert!(
+                matches!(Time::parse_iso(input), Err(IsoError::InvalidFormat)),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    /// `parse_iso` 的形式正确但字段越界时返回 `IsoError::InvalidTime`：覆盖
+    /// 小时 24、分钟或秒 60（含闰秒）及全部字段取最大值。
+    #[test]
+    fn test_parse_iso_invalid_time() {
+        for input in [
+            "24:00:00.000",
+            "00:60:00.000",
+            "00:00:60.000",
+            "99:99:99.999",
+        ] {
+            assert!(
+                matches!(Time::parse_iso(input), Err(IsoError::InvalidTime)),
+                "input: {input:?}"
+            );
+        }
+    }
+
     /// 时刻合法性：覆盖零点和日末边界，并验证小时 24、分钟 60、秒 60、
     /// 毫秒 1000 以及全部字段取最大值时均非法。
     #[test]
@@ -396,6 +523,43 @@ mod tests {
         assert!(!time(0, 0, 60, 0).is_valid());
         assert!(!time(0, 0, 0, 1_000).is_valid());
         assert!(!time(u8::MAX, u8::MAX, u8::MAX, u16::MAX).is_valid());
+    }
+
+    /// `format_iso` 对合法时刻输出固定宽度 ISO 8601 扩展格式 `HH:MM:SS.mmm`：
+    /// 覆盖零点、各字段补零、普通毫秒和日末边界，并确认毫秒为 0 时保留 `.000`；
+    /// 输出可被 `parse_iso` 无损解析。
+    #[test]
+    fn test_format_iso() {
+        let cases = [
+            (time(0, 0, 0, 0), "00:00:00.000"),
+            (time(1, 2, 3, 4), "01:02:03.004"),
+            (time(9, 5, 7, 8), "09:05:07.008"),
+            (time(12, 34, 56, 789), "12:34:56.789"),
+            (time(23, 59, 59, 0), "23:59:59.000"),
+            (time(23, 59, 59, 999), "23:59:59.999"),
+        ];
+        for (input, expected) in cases {
+            let formatted = input.format_iso().unwrap();
+            assert_eq!(formatted, expected);
+            assert_eq!(formatted.len(), 12);
+            assert_eq!(Time::parse_iso(&formatted), Ok(input));
+        }
+    }
+
+    /// `format_iso` 对非法时刻返回 `None`：覆盖小时、分钟、秒、毫秒各自越界
+    /// 以及全部字段取最大值的情况，不输出不符合 ISO 格式的字符串。
+    #[test]
+    fn test_format_iso_invalid() {
+        let invalid = [
+            time(24, 0, 0, 0),
+            time(23, 60, 0, 0),
+            time(23, 59, 60, 0),
+            time(23, 59, 59, 1_000),
+            time(u8::MAX, u8::MAX, u8::MAX, u16::MAX),
+        ];
+        for value in invalid {
+            assert_eq!(value.format_iso(), None);
+        }
     }
 
     /// 派生的 `Ord` 按 hour、minute、second、millisecond 的字典序比较；
