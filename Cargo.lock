@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-toolkit-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rust_decimal",
 ]
