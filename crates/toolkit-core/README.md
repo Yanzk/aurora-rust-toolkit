@@ -238,19 +238,29 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   通过 JSON 提供给 JavaScript 时应以字符串传输 ID（`Number` 的安全整数上限为
   `2^53 - 1`，无法精确表示大部分 Snowflake ID）。
 
-### `encoding::base58` — Bitcoin Base58 整数编码
+### `encoding::base58` — Bitcoin Base58 编码
 
-`encoding::base58` 在 `u128` 与 Bitcoin Base58 文本之间转换，使用标准 Bitcoin
-字母表 `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`（去掉了容易
-混淆的 `0`、`O`、`I`、`l`）。这是整数的进制转换，不是保留前导零字节的
-Base58Check 字节数组编码。
+`encoding::base58` 提供字节数组与 `u128` 整数两套接口，共用标准 Bitcoin 字母表
+`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`（去掉了容易混淆的
+`0`、`O`、`I`、`l`）。两种接口都不附加校验和；Bitcoin 地址常用的 Base58Check
+会另外添加版本字节与校验和。
 
+- `encode_bytes(input: &[u8]) -> String`：按 Bitcoin Base58 的字节规则编码，
+  输入按大端解释，每个前导 `0x00` 字节编码为一个前导 `'1'`，其余前导零字节完整
+  保留；空数组编码为空串，不限制输入长度；
+- `decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError>`：把每个前导 `'1'`
+  还原为 `0x00` 字节，空串返回空 `Vec`；所有字母表内的文本都能无歧义还原，
+  只有非法字符会返回 `DecodeError::InvalidCharacter`，不会返回整数接口专用的
+  `Overflow`、`TooLong` 或 `NonCanonical`；
 - `encode_u128(value: u128) -> String`：`0` 编码为单个 `"1"`；非零值不会带前导
   `'1'`。结果最长 22 个 ASCII 字符，`u128::MAX` 编码为
   `"YcVfxkQb6JRzqk5kF2tNLv"`；
 - `decode_u128(input: &str) -> Result<u128, DecodeError>`：只接受规范编码；空串、
   非法字符、超过 22 字节、多字符前导 `'1'`（如 `"11"`）和 `u128` 溢出都会返回错误，
   不会 panic；单个 `"1"` 是零值的合法编码；
+- 两套表示不能混用：整数接口把多字符前导 `'1'` 视为非规范编码，而字节接口将其
+  解释为前导零字节。例如 `encode_bytes(&0u64.to_be_bytes())` 得到 `"11111111"`，
+  而 `encode_u128(0)` 是 `"1"`；
 - 错误类型统一为 `encoding::DecodeError`（也可从 `encoding` 直接导入），用
   `EncodingKind::Base58` 标识格式。`InvalidCharacter` 携带按 UTF-8 字节计算的
   `index` 和原始 `byte`；
@@ -258,8 +268,14 @@ Base58Check 字节数组编码。
   分类，后续编码器可以复用同一套错误类型。
 
 ```rust
-use aurora_toolkit_core::encoding::base58::{decode_u128, encode_u128};
+use aurora_toolkit_core::encoding::base58::{
+    decode_bytes, decode_u128, encode_bytes, encode_u128,
+};
 use aurora_toolkit_core::encoding::{DecodeError, EncodingKind};
+
+assert_eq!(encode_bytes(b"hello world"), "StV1DL6CwTryKyV");
+assert_eq!(decode_bytes("12g"), Ok(vec![0, b'a']));
+assert_eq!(encode_bytes(&0u64.to_be_bytes()), "11111111");
 
 assert_eq!(encode_u128(0), "1");
 assert_eq!(encode_u128(58), "21");

@@ -7,7 +7,7 @@
 //! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
-//! - [`encoding`]：可逆文本编码工具，包含 Bitcoin Base58 整数编码
+//! - [`encoding`]：可逆文本编码工具，包含 Bitcoin Base58 编码
 //!   [`base58`](encoding::base58)，以及各编码器共用的
 //!   [`DecodeError`](encoding::DecodeError) 与 [`EncodingKind`](encoding::EncodingKind)；
 //! - [`id`]：标识工具，包含获取系统 UUID 的 [`system_uuid`](id::system_uuid)、
@@ -76,11 +76,15 @@
 //! 生成的 ID 为 `i64`（值域 `0..=i64::MAX`），可直接存入有符号 `BIGINT` 列；
 //! 通过 JSON 提供给 JavaScript 时应序列化为字符串。
 //!
-//! ### Base58 整数编码
+//! ### Base58 编码
 //!
 //! ```
-//! use aurora_toolkit_core::encoding::base58::{decode_u128, encode_u128};
+//! use aurora_toolkit_core::encoding::base58::{
+//!     decode_bytes, decode_u128, encode_bytes, encode_u128,
+//! };
 //!
+//! assert_eq!(encode_bytes(&[0, b'a']), "12g");
+//! assert_eq!(decode_bytes("12g"), Ok(vec![0, b'a']));
 //! assert_eq!(encode_u128(0), "1");
 //! assert_eq!(encode_u128(58), "21");
 //! assert_eq!(decode_u128("21"), Ok(58));

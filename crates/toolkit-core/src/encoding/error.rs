@@ -13,7 +13,7 @@ use std::fmt::{Display, Formatter};
 pub enum EncodingKind {
     /// Base16（十六进制）编码。
     Base16,
-    /// Bitcoin Base58 整数编码。
+    /// Bitcoin Base58 编码。
     Base58,
     /// Base62 整数编码。
     Base62,
