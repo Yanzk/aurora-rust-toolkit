@@ -8,7 +8,8 @@
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
 //! - [`encoding`]：可逆文本编码工具，包含 Bitcoin Base58 编码
-//!   [`base58`](encoding::base58)，以及各编码器共用的
+//!   [`base58`](encoding::base58)、RFC 4648 标准 Base64 编码
+//!   [`base64`](encoding::base64)，以及各编码器共用的
 //!   [`DecodeError`](encoding::DecodeError) 与 [`EncodingKind`](encoding::EncodingKind)；
 //! - [`id`]：标识工具，包含获取系统 UUID 的 [`system_uuid`](id::system_uuid)、
 //!   按硬件来源获取整机、主板、机箱序列号的 [`machine_serial`](id::machine_serial)，
@@ -88,6 +89,15 @@
 //! assert_eq!(encode_u128(0), "1");
 //! assert_eq!(encode_u128(58), "21");
 //! assert_eq!(decode_u128("21"), Ok(58));
+//! ```
+//!
+//! ### Base64 编码
+//!
+//! ```
+//! use aurora_toolkit_core::encoding::base64::{decode_bytes, encode_bytes};
+//!
+//! assert_eq!(encode_bytes(b"foobar"), "Zm9vYmFy");
+//! assert_eq!(decode_bytes("Zg=="), Ok(b"f".to_vec()));
 //! ```
 //!
 //! ## 精度与边界

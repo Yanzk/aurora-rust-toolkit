@@ -297,7 +297,36 @@ assert_eq!(
 ```
 
 `DecodeError` 与 `EncodingKind` 均标记了 `#[non_exhaustive]`，下游匹配时需要保留
-通配分支，以便后续增加 Base62、Base64 等编码类型时保持兼容。
+通配分支，以便后续增加 Base62、Base64URL 等编码类型时保持兼容。
+
+### `encoding::base64` — RFC 4648 标准 Base64 编码
+
+`encoding::base64` 在字节数组与标准 Base64 文本之间转换，字母表为 `A`–`Z`、
+`a`–`z`、`0`–`9`、`+`、`/`，每 3 个字节编码为 4 个字符。编码不附加校验和。
+
+- `encode_bytes(input: &[u8]) -> String`：结果补齐到 4 的倍数，末尾用 `'='` 填充，
+  空数组编码为空串；
+- `decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError>`：只接受规范形式——
+  长度必须是 4 的倍数（`InvalidLength`），`'='` 只能出现在末尾且最多 2 个
+  （`InvalidPadding`），最后一个量子未使用的低位必须为 0（`NonCanonical`），
+  字母表之外的字节返回 `InvalidCharacter`（`index` 按 UTF-8 字节计算）；
+  不接受缺少填充的输入，也不跳过空白字符；
+- 需要 URL 安全字母表（`-`、`_`）或省略填充的场景请在上层自行处理，标准接口
+  保持严格。
+
+```rust
+use aurora_toolkit_core::encoding::base64::{decode_bytes, encode_bytes};
+
+// RFC 4648 标准测试向量
+assert_eq!(encode_bytes(b"f"), "Zg==");
+assert_eq!(encode_bytes(b"fo"), "Zm8=");
+assert_eq!(encode_bytes(b"foobar"), "Zm9vYmFy");
+assert_eq!(decode_bytes("Zm9vYmFy"), Ok(b"foobar".to_vec()));
+
+// 二进制数据与 `+`、`/` 字符
+assert_eq!(encode_bytes(&[0xfb, 0xff]), "+/8=");
+assert_eq!(decode_bytes("+/8="), Ok(vec![0xfb, 0xff]));
+```
 
 ### `calendar::date` — 儒略历/格里高利历混合日期
 
