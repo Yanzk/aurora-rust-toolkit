@@ -21,7 +21,7 @@ cargo add aurora-toolkit-core
 `BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError`、
 日历 ISO 解析共用的 `IsoError` 以及编码解码共用的 `DecodeError` 均实现
 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播。其中
-`DecodeError` 通过 `EncodingKind` 区分 Base58、Base62、Base64、Base64Url 等编码格式：
+`DecodeError` 通过 `EncodingKind` 区分 Base58、Base62、Base64、Base64Url、Base64Mime 等编码格式：
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;
@@ -264,7 +264,7 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
 - 错误类型统一为 `encoding::DecodeError`（也可从 `encoding` 直接导入），用
   `EncodingKind::Base58` 标识格式。`InvalidCharacter` 携带按 UTF-8 字节计算的
   `index` 和原始 `byte`；
-- `EncodingKind` 已为 Base16、Base58、Base62、Base64、Base64URL 和百分号编码预留
+- `EncodingKind` 已为 Base16、Base58、Base62、Base64、Base64URL、Base64MIME 和百分号编码预留
   分类，后续编码器可以复用同一套错误类型。
 
 ```rust
@@ -354,6 +354,41 @@ assert_eq!(decode_bytes("-_8="), Ok(vec![0xfb, 0xff]));
 // 填充可省略，带不带 '=' 都能解码
 assert_eq!(decode_bytes("Zg"), Ok(b"f".to_vec()));
 assert_eq!(decode_bytes("Zg=="), Ok(b"f".to_vec()));
+```
+
+### `encoding::base64mime` — RFC 2045 MIME Base64 编码
+
+`encoding::base64mime` 与 `encoding::base64` 使用同一标准字母表与填充规则，差异
+仅在 MIME 传输形态（RFC 2045 §6.8）：
+
+- `encode_bytes(input: &[u8]) -> String`：输出按行切分，**每行最多 76 个字符**，
+  每行（含最后一行）以 CRLF 结束（MIME 规范形式）；空输入编码为空串；
+- `encode_bytes_with(input: &[u8], line_length: usize, line_ending: &str) -> String`：
+  同上，但行宽与行分隔符可自定义——`line_length` 为 `0` 表示不分行（单行输出），
+  `line_ending` 传 `""` 表示不加换行；行分隔符应只含 ASCII 空白，否则解码端会按
+  传输错误拒绝；
+- `decode_bytes(input: &str) -> Result<Vec<u8>, DecodeError>`：先忽略所有 ASCII
+  空白（CR、LF、空格、制表符等），再按标准 Base64 严格规则解码——RFC 要求解码
+  软件忽略行分隔；字母表之外的其他字符视为传输错误，返回 `InvalidCharacter`
+  （`index` 指向**原始输入**中的字节下标，不受被忽略的空白影响）；
+- 忽略空白后的数据仍必须：长度是 4 的倍数（`InvalidLength`，`length` 为忽略空白
+  后的字节数）、`'='` 仅在末尾且最多 2 个（`InvalidPadding`）、最后一个量子未使用
+  的低位为 0（`NonCanonical`）；
+- 错误一律带 `EncodingKind::Base64Mime` 标识，错误信息显示为 `base64mime`。
+
+```rust
+use aurora_toolkit_core::encoding::base64mime::{decode_bytes, encode_bytes, encode_bytes_with};
+
+// RFC 2045：每行最多 76 个字符，行末 CRLF（57 字节 → 恰好 76 个字符一行）
+let one_line = encode_bytes(&[b'a'; 57]);
+assert_eq!(one_line, format!("{}\r\n", "YWFh".repeat(19)));
+
+// 自定义行宽 4 与 LF 换行
+assert_eq!(encode_bytes_with(b"foobar", 4, "\n"), "Zm9v\nYmFy\n");
+
+// 解码忽略行分隔与空白
+assert_eq!(decode_bytes("Zm9v\r\nYmFy"), Ok(b"foobar".to_vec()));
+assert_eq!(decode_bytes("Zg =="), Ok(b"f".to_vec()));
 ```
 
 ### `calendar::date` — 儒略历/格里高利历混合日期

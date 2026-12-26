@@ -45,8 +45,8 @@ pub(crate) const fn decode_table(alphabet: &[u8; 64]) -> [u8; 256] {
     table
 }
 
-/// 标准 Base64 的解码查找表。
-const DECODE_TABLE: [u8; 256] = decode_table(ALPHABET);
+/// 标准 Base64 的解码查找表，供本模块与 [`crate::encoding::base64mime`] 复用。
+pub(crate) const DECODE_TABLE: [u8; 256] = decode_table(ALPHABET);
 
 /// 解码时的填充策略。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

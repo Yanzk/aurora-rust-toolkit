@@ -1,6 +1,6 @@
 //! 编解码共用的错误与编码格式标识。
 //!
-//! [`DecodeError`] 由 Base58、Base62、Base64、Base64Url 等可逆文本编码器共享，并通过
+//! [`DecodeError`] 由 Base58、Base62、Base64、Base64Url、Base64Mime 等可逆文本编码器共享，并通过
 //! [`EncodingKind`] 标明发生错误的编码格式。这样调用方无需为不同编码器编写
 //! 不同的错误处理分支，也能在日志中直接看到编码类型。
 
@@ -21,6 +21,8 @@ pub enum EncodingKind {
     Base64,
     /// RFC 4648 URL-safe Base64 编码。
     Base64Url,
+    /// RFC 2045 MIME Base64 编码。
+    Base64Mime,
     /// RFC 3986 百分号编码。
     Percent,
 }
@@ -33,6 +35,7 @@ impl Display for EncodingKind {
             Self::Base62 => "base62",
             Self::Base64 => "base64",
             Self::Base64Url => "base64url",
+            Self::Base64Mime => "base64mime",
             Self::Percent => "percent-encoding",
         })
     }
@@ -138,6 +141,7 @@ mod tests {
         assert_eq!(EncodingKind::Base62.to_string(), "base62");
         assert_eq!(EncodingKind::Base64.to_string(), "base64");
         assert_eq!(EncodingKind::Base64Url.to_string(), "base64url");
+        assert_eq!(EncodingKind::Base64Mime.to_string(), "base64mime");
         assert_eq!(EncodingKind::Percent.to_string(), "percent-encoding");
     }
 
