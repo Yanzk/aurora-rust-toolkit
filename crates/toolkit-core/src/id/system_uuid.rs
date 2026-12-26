@@ -31,10 +31,14 @@ pub enum SystemUuidError {
 impl fmt::Display for SystemUuidError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedPlatform => formatter.write_str("当前操作系统不支持获取系统 UUID"),
-            Self::Unavailable(reason) => write!(formatter, "无法读取系统 UUID：{reason}"),
+            Self::UnsupportedPlatform => {
+                formatter.write_str("system UUID is not supported on this platform")
+            }
+            Self::Unavailable(reason) => write!(formatter, "failed to read system UUID: {reason}"),
             Self::InvalidFormat => {
-                formatter.write_str("未能获取有效的系统 UUID（缺失、全 0 / 全 F 占位值或格式非法）")
+                formatter.write_str(
+                    "failed to obtain a valid system UUID (missing, all-zero/all-F placeholder, or invalid format)",
+                )
             }
         }
     }
@@ -236,9 +240,9 @@ mod platform {
             Err(error) => {
                 let sysfs_reason = sysfs_error
                     .map(|error| error.to_string())
-                    .unwrap_or_else(|| "未知错误".to_owned());
+                    .unwrap_or_else(|| "unknown error".to_owned());
                 Err(SystemUuidError::Unavailable(format!(
-                    "读取 product_uuid 失败（{sysfs_reason}），读取 DMI 表失败（{error}）"
+                    "failed to read product_uuid ({sysfs_reason}) and failed to read the DMI table ({error})"
                 )))
             }
         }
@@ -269,12 +273,14 @@ mod platform {
         let required = unsafe { GetSystemFirmwareTable(RSMB, 0, std::ptr::null_mut(), 0) };
         if required == 0 {
             return Err(SystemUuidError::Unavailable(
-                "GetSystemFirmwareTable 无法获取 SMBIOS 表大小".to_owned(),
+                "GetSystemFirmwareTable could not obtain the SMBIOS table size".to_owned(),
             ));
         }
 
         let buffer_len = usize::try_from(required).map_err(|_| {
-            SystemUuidError::Unavailable(format!("SMBIOS 表大小超出地址空间限制：{required}"))
+            SystemUuidError::Unavailable(format!(
+                "SMBIOS table size exceeds the address space limit: {required}"
+            ))
         })?;
 
         // 第二次调用把原始 SMBIOS 数据写入缓冲区。
@@ -283,12 +289,14 @@ mod platform {
         let written = unsafe { GetSystemFirmwareTable(RSMB, 0, buffer.as_mut_ptr(), required) };
         if written == 0 {
             return Err(SystemUuidError::Unavailable(
-                "GetSystemFirmwareTable 读取 SMBIOS 表失败".to_owned(),
+                "GetSystemFirmwareTable failed to read the SMBIOS table".to_owned(),
             ));
         }
 
         let written = usize::try_from(written).map_err(|_| {
-            SystemUuidError::Unavailable(format!("SMBIOS 表实际大小超出地址空间限制：{written}"))
+            SystemUuidError::Unavailable(format!(
+                "actual SMBIOS table size exceeds the address space limit: {written}"
+            ))
         })?;
         if written < RAW_SMBIOS_HEADER_LEN || written > buffer.len() {
             return Err(SystemUuidError::InvalidFormat);
@@ -331,10 +339,12 @@ mod platform {
         let output = Command::new("ioreg")
             .args(["-rd1", "-c", "IOPlatformExpertDevice"])
             .output()
-            .map_err(|error| SystemUuidError::Unavailable(format!("执行 ioreg 失败：{error}")))?;
+            .map_err(|error| {
+                SystemUuidError::Unavailable(format!("failed to execute ioreg: {error}"))
+            })?;
         if !output.status.success() {
             return Err(SystemUuidError::Unavailable(format!(
-                "ioreg 执行失败，退出状态：{}",
+                "ioreg failed with exit status: {}",
                 output.status
             )));
         }
@@ -414,17 +424,17 @@ mod tests {
 
         assert_eq!(
             SystemUuidError::UnsupportedPlatform.to_string(),
-            "当前操作系统不支持获取系统 UUID"
+            "system UUID is not supported on this platform"
         );
         assert!(
-            SystemUuidError::Unavailable("权限不足".to_owned())
+            SystemUuidError::Unavailable("permission denied".to_owned())
                 .to_string()
-                .contains("权限不足")
+                .contains("permission denied")
         );
         assert!(
             SystemUuidError::InvalidFormat
                 .to_string()
-                .contains("占位值")
+                .contains("placeholder")
         );
     }
 

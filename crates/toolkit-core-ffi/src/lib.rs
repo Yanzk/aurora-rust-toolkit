@@ -86,14 +86,16 @@ impl CachedResult {
             },
             Err(_) => Self::failure(
                 AURORA_TOOLKIT_STATUS_INVALID_VALUE,
-                "结果包含 NUL 字节，无法转换为 C 字符串",
+                "result contains a NUL byte and cannot be converted to a C string",
             ),
         }
     }
 
     fn failure(status: i32, message: impl AsRef<str>) -> Self {
-        let error_message = CString::new(message.as_ref())
-            .unwrap_or_else(|_| CString::new("错误信息包含 NUL 字节").expect("固定字符串不含 NUL"));
+        let error_message = CString::new(message.as_ref()).unwrap_or_else(|_| {
+            CString::new("error message contains a NUL byte")
+                .expect("static error message must not contain NUL")
+        });
         Self {
             status,
             value: None,
@@ -154,7 +156,7 @@ pub extern "C" fn aurora_toolkit_system_uuid() -> AuroraToolkitResult {
                 }
                 Err(_) => CachedResult::failure(
                     AURORA_TOOLKIT_STATUS_PANIC,
-                    "获取系统 UUID 时捕获到 panic",
+                    "panicked while obtaining system UUID",
                 ),
             }
         })
@@ -194,7 +196,7 @@ pub extern "C" fn aurora_toolkit_machine_system_serial() -> AuroraToolkitResult 
                 }
                 Err(_) => CachedResult::failure(
                     AURORA_TOOLKIT_STATUS_PANIC,
-                    "获取系统序列号时捕获到 panic",
+                    "panicked while obtaining system serial number",
                 ),
             }
         })
@@ -289,7 +291,7 @@ mod tests {
             AURORA_TOOLKIT_STATUS_UNSUPPORTED
         );
         assert_eq!(
-            system_uuid_error_status(&SystemUuidError::Unavailable("读取失败".to_owned())),
+            system_uuid_error_status(&SystemUuidError::Unavailable("read failed".to_owned())),
             AURORA_TOOLKIT_STATUS_UNAVAILABLE
         );
         assert_eq!(

@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(parse().unwrap(), date(2024, 2, 29));
         assert_eq!(
             Date::parse_iso("1582-10-10").unwrap_err().to_string(),
-            "日期不合法"
+            "invalid date"
         );
     }
 

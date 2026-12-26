@@ -17,15 +17,14 @@ pub(super) fn valid_serial(raw: &str) -> Option<String> {
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(super) fn run_command(program: &str, args: &[&str]) -> Result<String, MachineSerialError> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|error| MachineSerialError::Unavailable(format!("无法执行 {program}：{error}")))?;
+    let output = Command::new(program).args(args).output().map_err(|error| {
+        MachineSerialError::Unavailable(format!("failed to execute {program}: {error}"))
+    })?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(MachineSerialError::Unavailable(format!(
-            "{program} 执行失败（退出状态：{}）",
+            "{program} failed with exit status: {}",
             output.status
         )))
     }

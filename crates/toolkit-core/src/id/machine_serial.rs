@@ -57,7 +57,9 @@ pub enum MachineSerialError {
 impl fmt::Display for MachineSerialError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedPlatform => formatter.write_str("当前操作系统不支持获取该机器序列号"),
+            Self::UnsupportedPlatform => {
+                formatter.write_str("machine serial number is not supported on this platform")
+            }
             Self::Unavailable(reason) => formatter.write_str(reason),
         }
     }
@@ -171,11 +173,11 @@ mod tests {
 
         assert_eq!(
             MachineSerialError::UnsupportedPlatform.to_string(),
-            "当前操作系统不支持获取该机器序列号"
+            "machine serial number is not supported on this platform"
         );
         assert_eq!(
-            MachineSerialError::Unavailable("读取失败".to_owned()).to_string(),
-            "读取失败"
+            MachineSerialError::Unavailable("read failed".to_owned()).to_string(),
+            "read failed"
         );
     }
 }

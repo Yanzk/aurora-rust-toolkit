@@ -35,7 +35,7 @@ mod platform_impl {
             return Ok(serial);
         }
         Err(MachineSerialError::Unavailable(
-            "Linux 下未能获取有效的机箱序列号（sysfs chassis_serial 与 dmidecode chassis-serial-number 均无有效值）".into(),
+            "could not obtain a valid chassis serial number on Linux (neither sysfs chassis_serial nor dmidecode chassis-serial-number returned a valid value)".into(),
         ))
     }
 }
@@ -55,7 +55,7 @@ mod platform_impl {
             return Ok(serial);
         }
         Err(MachineSerialError::Unavailable(
-            "Windows 下未能获取有效的机箱序列号（PowerShell 与 wmic 均无有效值）".into(),
+            "could not obtain a valid chassis serial number on Windows (PowerShell and wmic returned no valid value)".into(),
         ))
     }
 }

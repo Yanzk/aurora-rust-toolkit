@@ -435,7 +435,8 @@ impl Time {
             + u64::from(self.second) * u64::from(MILLIS_PER_SECOND)
             + u64::from(self.millisecond);
         let wrapped = (current + delta_millis) % u64::from(MILLIS_PER_DAY);
-        Self::from_millis_of_day(wrapped as u32).expect("对一天取模后的毫秒数必然小于一天")
+        Self::from_millis_of_day(wrapped as u32)
+            .expect("wrapped milliseconds must be less than one day")
     }
 }
 

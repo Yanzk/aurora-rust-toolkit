@@ -34,9 +34,9 @@ pub enum IsoError {
 impl Display for IsoError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidFormat => formatter.write_str("ISO 8601 格式不合法"),
-            Self::InvalidDate => formatter.write_str("日期不合法"),
-            Self::InvalidTime => formatter.write_str("时刻不合法"),
+            Self::InvalidFormat => formatter.write_str("invalid ISO 8601 format"),
+            Self::InvalidDate => formatter.write_str("invalid date"),
+            Self::InvalidTime => formatter.write_str("invalid time"),
         }
     }
 }
@@ -134,14 +134,17 @@ mod tests {
         fn assert_std_error<E: Error + Send + Sync + 'static>() {}
         assert_std_error::<IsoError>();
 
-        assert_eq!(IsoError::InvalidFormat.to_string(), "ISO 8601 格式不合法");
-        assert_eq!(IsoError::InvalidDate.to_string(), "日期不合法");
-        assert_eq!(IsoError::InvalidTime.to_string(), "时刻不合法");
+        assert_eq!(
+            IsoError::InvalidFormat.to_string(),
+            "invalid ISO 8601 format"
+        );
+        assert_eq!(IsoError::InvalidDate.to_string(), "invalid date");
+        assert_eq!(IsoError::InvalidTime.to_string(), "invalid time");
 
         fn fail() -> Result<(), Box<dyn Error>> {
             Err(IsoError::InvalidDate)?
         }
-        assert_eq!(fail().unwrap_err().to_string(), "日期不合法");
+        assert_eq!(fail().unwrap_err().to_string(), "invalid date");
     }
 
     /// 日期字段解析接受无符号四位年份和带符号的扩展年份，并保留带符号数值；

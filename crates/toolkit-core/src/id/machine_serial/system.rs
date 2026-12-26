@@ -71,7 +71,7 @@ mod platform_impl {
             return Ok(serial);
         }
         Err(MachineSerialError::Unavailable(
-            "Linux 下未能获取有效的系统序列号（sysfs product_serial 与 dmidecode system-serial-number 均无有效值）".into(),
+            "could not obtain a valid system serial number on Linux (neither sysfs product_serial nor dmidecode system-serial-number returned a valid value)".into(),
         ))
     }
 }
@@ -98,7 +98,7 @@ mod platform_impl {
         }
 
         Err(MachineSerialError::Unavailable(
-            "macOS 下未能获取有效的系统序列号（ioreg 与 system_profiler 均无有效值）".into(),
+            "could not obtain a valid system serial number on macOS (neither ioreg nor system_profiler returned a valid value)".into(),
         ))
     }
 }
@@ -139,7 +139,7 @@ mod platform_impl {
         }
 
         Err(MachineSerialError::Unavailable(
-            "Windows 下未能获取有效的系统序列号（PowerShell、wmic 与注册表均无有效值）".into(),
+            "could not obtain a valid system serial number on Windows (PowerShell, wmic, and the registry returned no valid value)".into(),
         ))
     }
 }
