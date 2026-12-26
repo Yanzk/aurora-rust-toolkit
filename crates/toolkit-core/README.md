@@ -18,9 +18,10 @@ cargo add aurora-toolkit-core
 ## 错误处理
 
 可恢复错误使用模块级错误枚举，而不是 `String` 或 `Box<dyn Error>`。目前
-`BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError` 和
-日历 ISO 解析共用的 `IsoError` 均实现 `std::fmt::Display` 与
-`std::error::Error`，可直接用 `?` 传播：
+`BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError`、
+日历 ISO 解析共用的 `IsoError` 以及编码解码共用的 `DecodeError` 均实现
+`std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播。其中
+`DecodeError` 通过 `EncodingKind` 区分 Base58、Base62、Base64 等编码格式：
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;
@@ -236,6 +237,51 @@ assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
   SQLite 的 `INTEGER`），不要使用 32 位整数、浮点类型或整数位不足 19 位的 `DECIMAL`。
   通过 JSON 提供给 JavaScript 时应以字符串传输 ID（`Number` 的安全整数上限为
   `2^53 - 1`，无法精确表示大部分 Snowflake ID）。
+
+### `encoding::base58` — Bitcoin Base58 整数编码
+
+`encoding::base58` 在 `u128` 与 Bitcoin Base58 文本之间转换，使用标准 Bitcoin
+字母表 `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`（去掉了容易
+混淆的 `0`、`O`、`I`、`l`）。这是整数的进制转换，不是保留前导零字节的
+Base58Check 字节数组编码。
+
+- `encode_u128(value: u128) -> String`：`0` 编码为单个 `"1"`；非零值不会带前导
+  `'1'`。结果最长 22 个 ASCII 字符，`u128::MAX` 编码为
+  `"YcVfxkQb6JRzqk5kF2tNLv"`；
+- `decode_u128(input: &str) -> Result<u128, DecodeError>`：只接受规范编码；空串、
+  非法字符、超过 22 字节、多字符前导 `'1'`（如 `"11"`）和 `u128` 溢出都会返回错误，
+  不会 panic；单个 `"1"` 是零值的合法编码；
+- 错误类型统一为 `encoding::DecodeError`（也可从 `encoding` 直接导入），用
+  `EncodingKind::Base58` 标识格式。`InvalidCharacter` 携带按 UTF-8 字节计算的
+  `index` 和原始 `byte`；
+- `EncodingKind` 已为 Base16、Base58、Base62、Base64、Base64URL 和百分号编码预留
+  分类，后续编码器可以复用同一套错误类型。
+
+```rust
+use aurora_toolkit_core::encoding::base58::{decode_u128, encode_u128};
+use aurora_toolkit_core::encoding::{DecodeError, EncodingKind};
+
+assert_eq!(encode_u128(0), "1");
+assert_eq!(encode_u128(58), "21");
+assert_eq!(decode_u128("21"), Ok(58));
+
+let encoded = encode_u128(u128::MAX);
+assert_eq!(decode_u128(&encoded), Ok(u128::MAX));
+
+assert_eq!(
+    decode_u128("11"),
+    Err(DecodeError::NonCanonical {
+        encoding: EncodingKind::Base58,
+    })
+);
+assert_eq!(
+    decode_u128("0").unwrap_err().to_string(),
+    "invalid base58 character at index 0: 0x30"
+);
+```
+
+`DecodeError` 与 `EncodingKind` 均标记了 `#[non_exhaustive]`，下游匹配时需要保留
+通配分支，以便后续增加 Base62、Base64 等编码类型时保持兼容。
 
 ### `calendar::date` — 儒略历/格里高利历混合日期
 

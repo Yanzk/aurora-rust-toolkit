@@ -1,12 +1,15 @@
 //! # aurora-toolkit-core
 //!
-//! Aurora Toolkit 的核心工具库，提供常用数据结构与数值精度运算工具。
+//! Aurora Toolkit 的核心工具库，提供数据结构、数值精度、标识、编码与日历工具。
 //!
 //! ## 模块
 //!
 //! - [`map`]：数据结构，包含定长二进制位图 [`BitMap`](map::bit_map::BitMap)；
 //! - [`number`]：数值工具，包含基于 [`rust_decimal`] 的 `f64` 精度运算
 //!   [`double_arith`](number::double_arith)。
+//! - [`encoding`]：可逆文本编码工具，包含 Bitcoin Base58 整数编码
+//!   [`base58`](encoding::base58)，以及各编码器共用的
+//!   [`DecodeError`](encoding::DecodeError) 与 [`EncodingKind`](encoding::EncodingKind)；
 //! - [`id`]：标识工具，包含获取系统 UUID 的 [`system_uuid`](id::system_uuid)、
 //!   按硬件来源获取整机、主板、机箱序列号的 [`machine_serial`](id::machine_serial)，
 //!   与 Snowflake 分布式 ID 生成器 [`snowflake`](id::snowflake)；
@@ -73,6 +76,16 @@
 //! 生成的 ID 为 `i64`（值域 `0..=i64::MAX`），可直接存入有符号 `BIGINT` 列；
 //! 通过 JSON 提供给 JavaScript 时应序列化为字符串。
 //!
+//! ### Base58 整数编码
+//!
+//! ```
+//! use aurora_toolkit_core::encoding::base58::{decode_u128, encode_u128};
+//!
+//! assert_eq!(encode_u128(0), "1");
+//! assert_eq!(encode_u128(58), "21");
+//! assert_eq!(decode_u128("21"), Ok(58));
+//! ```
+//!
 //! ## 精度与边界
 //!
 //! `double_arith` 内部使用 [`rust_decimal::Decimal`]，最多支持约 28~29 位有效数字。
@@ -86,6 +99,7 @@
 #![warn(missing_docs)]
 
 pub mod calendar;
+pub mod encoding;
 pub mod id;
 pub mod map;
 pub mod number;
