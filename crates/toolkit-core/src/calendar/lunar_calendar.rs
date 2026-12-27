@@ -33,6 +33,7 @@
 
 use super::civil::{civil_from_days, days_from_civil, days_in_solar_month};
 use super::date::Date;
+use std::fmt::{Display, Formatter};
 
 /// 农历（阴历）日期。
 ///
@@ -109,6 +110,34 @@ impl LunarDate {
     /// ```
     pub fn as_day_chinese(&self) -> Option<String> {
         lunar_day_cn_name(self.day)
+    }
+}
+
+/// 以中文输出农历日期，例如 `2024年正月初一`、`2023年闰二月初一`。
+///
+/// 月份和日号能取到中文名时使用中文（闰月自动带“闰”前缀）；取不到时回退为
+/// 数字加单位（如 `13月`、`31日`），便于调试非法字段。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::lunar_calendar::LunarDate;
+///
+/// let normal = LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false };
+/// assert_eq!(normal.to_string(), "2024年正月初一");
+///
+/// let leap = LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true };
+/// assert_eq!(leap.to_string(), "2023年闰二月初一");
+/// ```
+impl Display for LunarDate {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        let month = self
+            .as_month_chinese()
+            .unwrap_or_else(|| format!("{}月", self.month));
+        let day = self
+            .as_day_chinese()
+            .unwrap_or_else(|| format!("{}日", self.day));
+        write!(formatter, "{}年{}{}", self.year, month, day)
     }
 }
 
@@ -531,6 +560,35 @@ pub fn lunar_year_animal(year: i32) -> Option<String> {
 mod tests {
     use super::*;
     use crate::calendar::date::Date;
+
+    /// Display 输出中文农历日期；非法月份或日号回退为数字加单位。
+    #[test]
+    fn test_display() {
+        assert_eq!(lunar(2024, 1, 1, false).to_string(), "2024年正月初一");
+        assert_eq!(lunar(2023, 2, 1, true).to_string(), "2023年闰二月初一");
+        assert_eq!(lunar(2024, 12, 30, false).to_string(), "2024年十二月三十");
+        // 非法字段回退为数字加单位
+        assert_eq!(
+            LunarDate {
+                year: 2024,
+                month: 13,
+                day: 1,
+                is_leap_month: false
+            }
+            .to_string(),
+            "2024年13月初一"
+        );
+        assert_eq!(
+            LunarDate {
+                year: 2024,
+                month: 1,
+                day: 31,
+                is_leap_month: false
+            }
+            .to_string(),
+            "2024年正月31日"
+        );
+    }
 
     fn solar(year: i32, month: u8, day: u8) -> Date {
         Date { year, month, day }

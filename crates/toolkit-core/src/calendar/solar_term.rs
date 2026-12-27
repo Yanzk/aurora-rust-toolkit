@@ -25,6 +25,7 @@
 //! [`get_solar_term`] 与 [`get_solar_term_name`] 在当天不是节气时也返回 `None`。
 
 use crate::calendar::date::Date;
+use std::fmt::{Display, Formatter};
 
 /// 1900–3000 各年的 24 节气日期速查表（共 1101 年）
 ///  1. 每段节气速查表包含一年的节气数据（30个字符对应12个月）
@@ -1532,10 +1533,34 @@ pub fn get_term_month(year: i32, month: u8, day: u8) -> Option<u8> {
     }
 }
 
+/// 输出节气的中文名称，例如 `小寒`、`冬至`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::solar_term::SolarTerm;
+///
+/// assert_eq!(SolarTerm::XiaoHan.to_string(), "小寒");
+/// assert_eq!(SolarTerm::DongZhi.to_string(), "冬至");
+/// ```
+impl Display for SolarTerm {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_chinese())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::calendar::civil::days_in_solar_month;
+
+    /// Display 输出节气的中文名称。
+    #[test]
+    fn test_display() {
+        assert_eq!(SolarTerm::XiaoHan.to_string(), "小寒");
+        assert_eq!(SolarTerm::LiChun.to_string(), "立春");
+        assert_eq!(SolarTerm::DongZhi.to_string(), "冬至");
+    }
 
     #[test]
     fn test_get_solar_term_name_known_dates_2024() {

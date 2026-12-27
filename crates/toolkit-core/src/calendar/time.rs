@@ -10,6 +10,7 @@
 //! `HH:MM:SS.mmm`，解析错误为 [`IsoError`]。
 
 use crate::calendar::iso::{self, IsoError};
+use std::fmt::{Display, Formatter};
 
 const MILLIS_PER_SECOND: u32 = 1_000;
 const MILLIS_PER_MINUTE: u32 = 60 * MILLIS_PER_SECOND;
@@ -440,9 +441,52 @@ impl Time {
     }
 }
 
+/// 以 ISO 8601 扩展格式输出时刻（`HH:MM:SS.mmm`，与 [`Time::format_iso`] 一致）。
+///
+/// 合法值的输出与 [`Time::format_iso`] 一致；非法值不校验，按字段原样输出。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::time::Time;
+///
+/// let time = Time::from_hms_millis(9, 5, 7, 8).unwrap();
+/// assert_eq!(time.to_string(), "09:05:07.008");
+/// ```
+impl Display for Time {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}",
+            iso::format_time(self.hour, self.minute, self.second, self.millisecond)
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Display 输出与 format_iso 一致；非法时刻按字段原样输出。
+    #[test]
+    fn test_display() {
+        let time = Time::from_hms_millis(9, 5, 7, 8).unwrap();
+        assert_eq!(time.to_string(), "09:05:07.008");
+        assert_eq!(time.to_string(), time.format_iso().unwrap());
+        let midnight = Time::from_hms(23, 59, 59).unwrap();
+        assert_eq!(midnight.to_string(), "23:59:59.000");
+        // 非法时刻不校验，按字段原样输出
+        assert_eq!(
+            Time {
+                hour: 99,
+                minute: 0,
+                second: 0,
+                millisecond: 0
+            }
+            .to_string(),
+            "99:00:00.000"
+        );
+    }
 
     fn time(hour: u8, minute: u8, second: u8, millisecond: u16) -> Time {
         Time {

@@ -4,14 +4,16 @@
 //! 使用格里高利历，1582-10-04 及以前使用儒略历，1582-10-05 至 1582-10-14
 //! 是改历时被跳过的日期，不合法；年份 0 也不是合法年份。可用
 //! [`Date::try_new`] 构造经过校验的日期，或用 [`Date::is_valid`] 判断已有日期
-//! 是否合法；也支持日期加减、日期比较以及计算两个日期之间的天数差。加减方法
-//! 在输入非法、结果超出 `Date` 可表示范围或结果年份为 0 时返回 `None`。
+//! 是否合法；也支持日期加减、日期比较、天数差计算、星期 [`Weekday`]、年内
+//! 序数与 ISO 周序数查询，并实现 [`Display`]（与 ISO 8601 格式一致）。
+//! 加减方法在输入非法、结果超出 `Date` 可表示范围或结果年份为 0 时返回 `None`。
 //! [`Date`] 按 `year`、`month`、`day` 的字典序实现比较。
 //! [`Date::parse_iso`] 与 [`Date::format_iso`] 使用统一的 ISO 8601 扩展格式，
 //! 解析错误为 [`IsoError`]。
 
 use crate::calendar::civil;
 use crate::calendar::iso::{self, IsoError};
+use std::fmt::{Display, Formatter};
 
 /// 公历日期（1582 年改历前按儒略历，之后按格里高利历）。
 ///
@@ -252,6 +254,230 @@ impl Date {
         let current = civil::days_from_civil(self.year, self.month as u32, self.day as u32);
         let others = civil::days_from_civil(other.year, other.month as u32, other.day as u32);
         others - current
+    }
+
+    /// 返回当前日期的星期；日期非法时返回 `None`。
+    ///
+    /// 星期按历史上实际施行的历法连续推算，改历不打断星期：1582-10-04
+    /// （儒略历）是周四，下一天 1582-10-15（格里高利历）是周五。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::{Date, Weekday};
+    ///
+    /// assert_eq!(Date::new(1970, 1, 1).weekday(), Some(Weekday::Thursday));
+    /// assert_eq!(Date::new(2024, 1, 1).weekday(), Some(Weekday::Monday));
+    /// assert_eq!(Date::new(1582, 10, 4).weekday(), Some(Weekday::Thursday));
+    /// assert_eq!(Date::new(1582, 10, 15).weekday(), Some(Weekday::Friday));
+    /// assert_eq!(Date::new(1582, 10, 10).weekday(), None);
+    /// ```
+    pub fn weekday(self) -> Option<Weekday> {
+        if !self.is_valid() {
+            return None;
+        }
+        // 自 1970-01-01（星期四）起的天数换算为 ISO 序号（周一=1 …… 周日=7）
+        let days = civil::days_from_civil(self.year, self.month as u32, self.day as u32);
+        Weekday::from_index(((days + 3).rem_euclid(7)) as u8 + 1)
+    }
+
+    /// 返回当前日期在这一年中的序数：1 月 1 日为 1，平年最后一天为 365，
+    /// 闰年为 366；日期非法时返回 `None`。
+    ///
+    /// 序数按该日期所属历法的月份天数累加。1582 年改历处序数不连续：
+    /// 1582-10-04（儒略历）是第 277 天，1582-10-15（格里高利历）是第 288 天，
+    /// 中间被跳过的 10 个日号不占序数。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Date;
+    ///
+    /// assert_eq!(Date::new(2024, 1, 1).day_of_year(), Some(1));
+    /// assert_eq!(Date::new(2023, 12, 31).day_of_year(), Some(365));
+    /// assert_eq!(Date::new(2024, 12, 31).day_of_year(), Some(366));
+    /// assert_eq!(Date::new(1582, 10, 4).day_of_year(), Some(277));
+    /// assert_eq!(Date::new(1582, 10, 15).day_of_year(), Some(288));
+    /// assert_eq!(Date::new(1582, 10, 10).day_of_year(), None);
+    /// ```
+    pub fn day_of_year(self) -> Option<u16> {
+        if !self.is_valid() {
+            return None;
+        }
+        let mut total = 0u16;
+        for month in 1..self.month {
+            total += u16::from(civil::days_in_solar_month(self.year, month));
+        }
+        Some(total + u16::from(self.day))
+    }
+
+    /// 按 ISO 8601 计算当前日期所在的周序数（1–53）；日期非法、或所在周的
+    /// 星期四超出 `Date` 可表示范围时返回 `None`。
+    ///
+    /// ISO 8601 以周一为一周之始，包含当年第一个星期四的那一周是第 1 周。
+    /// 实现上取“所在周的星期四”，按它在自己年内的序数推算周数，因此年初、
+    /// 年末的日期可能归入相邻年份：2021-01-01（周五）是第 53 周，
+    /// 2019-12-30（周一）是第 1 周。1582 年改历两侧同样按此规则，星期四
+    /// 取真实日历日（1582-10-15 所在周的星期四是 1582-10-04）。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Date;
+    ///
+    /// assert_eq!(Date::new(2021, 1, 1).week_of_year(), Some(53));
+    /// assert_eq!(Date::new(2021, 1, 4).week_of_year(), Some(1));
+    /// assert_eq!(Date::new(2016, 1, 1).week_of_year(), Some(53));
+    /// assert_eq!(Date::new(2019, 12, 30).week_of_year(), Some(1));
+    /// assert_eq!(Date::new(1582, 10, 15).week_of_year(), Some(40));
+    /// assert_eq!(Date::new(1582, 10, 10).week_of_year(), None);
+    /// ```
+    pub fn week_of_year(self) -> Option<u8> {
+        // 所在周的星期四落在第几周，该日期就是第几周
+        let weekday = self.weekday()?;
+        let thursday = self.add_days(4 - i64::from(weekday.as_index()))?;
+        let thursday_day_of_year = thursday.day_of_year()?;
+        Some(((thursday_day_of_year - 1) / 7 + 1) as u8)
+    }
+}
+
+/// 星期几（ISO 8601：周一为一周之始）。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::date::Weekday;
+///
+/// assert_eq!(Weekday::from_index(1), Some(Weekday::Monday));
+/// assert_eq!(Weekday::Sunday.as_index(), 7);
+/// assert_eq!(Weekday::Saturday.as_chinese(), "周六");
+/// assert!(Weekday::Sunday.is_weekend());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Weekday {
+    /// 周一
+    Monday,
+    /// 周二
+    Tuesday,
+    /// 周三
+    Wednesday,
+    /// 周四
+    Thursday,
+    /// 周五
+    Friday,
+    /// 周六
+    Saturday,
+    /// 周日
+    Sunday,
+}
+
+impl Weekday {
+    /// 按 ISO 8601 的星期序号构造：周一=1、……、周日=7；越界返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// assert_eq!(Weekday::from_index(1), Some(Weekday::Monday));
+    /// assert_eq!(Weekday::from_index(7), Some(Weekday::Sunday));
+    /// assert_eq!(Weekday::from_index(0), None);
+    /// assert_eq!(Weekday::from_index(8), None);
+    /// ```
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index {
+            1 => Some(Self::Monday),
+            2 => Some(Self::Tuesday),
+            3 => Some(Self::Wednesday),
+            4 => Some(Self::Thursday),
+            5 => Some(Self::Friday),
+            6 => Some(Self::Saturday),
+            7 => Some(Self::Sunday),
+            _ => None,
+        }
+    }
+
+    /// 返回 ISO 8601 的星期序号（周一=1、……、周日=7）。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// assert_eq!(Weekday::Monday.as_index(), 1);
+    /// assert_eq!(Weekday::Sunday.as_index(), 7);
+    /// ```
+    pub fn as_index(&self) -> u8 {
+        match self {
+            Self::Monday => 1,
+            Self::Tuesday => 2,
+            Self::Wednesday => 3,
+            Self::Thursday => 4,
+            Self::Friday => 5,
+            Self::Saturday => 6,
+            Self::Sunday => 7,
+        }
+    }
+
+    /// 返回星期的中文名称：“周一”……“周日”。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// assert_eq!(Weekday::Monday.as_chinese(), "周一");
+    /// assert_eq!(Weekday::Sunday.as_chinese(), "周日");
+    /// ```
+    pub fn as_chinese(&self) -> &'static str {
+        match self {
+            Self::Monday => "周一",
+            Self::Tuesday => "周二",
+            Self::Wednesday => "周三",
+            Self::Thursday => "周四",
+            Self::Friday => "周五",
+            Self::Saturday => "周六",
+            Self::Sunday => "周日",
+        }
+    }
+
+    /// 是否为周末（周六或周日）。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// assert!(Weekday::Saturday.is_weekend());
+    /// assert!(Weekday::Sunday.is_weekend());
+    /// assert!(!Weekday::Friday.is_weekend());
+    /// ```
+    pub fn is_weekend(&self) -> bool {
+        matches!(self, Self::Saturday | Self::Sunday)
+    }
+}
+
+/// 以 ISO 8601 扩展格式输出日期（`YYYY-MM-DD`，与 [`Date::format_iso`] 一致）。
+///
+/// 合法日期的输出与 [`Date::format_iso`] 相同，可被 [`Date::parse_iso`] 无损
+/// 解析；非法日期不校验，按字段原样输出（月份、日期补零到两位），便于调试。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::date::Date;
+///
+/// assert_eq!(Date::new(2024, 2, 29).to_string(), "2024-02-29");
+/// assert_eq!(Date::new(-1, 12, 31).to_string(), "-0001-12-31");
+/// assert_eq!(Date::new(2023, 2, 30).to_string(), "2023-02-30");
+/// ```
+impl Display for Date {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}",
+            iso::format_date(self.year, self.month, self.day)
+        )
     }
 }
 
@@ -768,5 +994,145 @@ mod tests {
         assert_eq!(date(1, 1, 1).add_years(-1), None);
         assert_eq!(date(-1, 1, 1).add_years(1), None);
         assert_eq!(date(1, 1, 1).add_years(-2), Some(date(-1, 1, 1)));
+    }
+
+    /// 星期推算：核对纪元与跨世纪锚点、改历两侧的连续性、整周循环，以及
+    /// 非法日期返回 `None`。
+    #[test]
+    fn test_weekday() {
+        // 1970-01-01 是星期四（Unix 纪元），2000-01-01 是星期六
+        assert_eq!(date(1970, 1, 1).weekday(), Some(Weekday::Thursday));
+        assert_eq!(date(2000, 1, 1).weekday(), Some(Weekday::Saturday));
+        assert_eq!(date(2024, 1, 1).weekday(), Some(Weekday::Monday));
+        assert_eq!(date(2024, 2, 29).weekday(), Some(Weekday::Thursday));
+        assert_eq!(date(2026, 12, 27).weekday(), Some(Weekday::Sunday));
+        assert_eq!(date(2100, 1, 1).weekday(), Some(Weekday::Friday));
+
+        // 1582 年改历两侧：10-04（儒略历）是周四，10-15（格里高利历）是周五，
+        // 星期随真实日历日连续推进。
+        assert_eq!(date(1582, 10, 4).weekday(), Some(Weekday::Thursday));
+        assert_eq!(date(1582, 10, 15).weekday(), Some(Weekday::Friday));
+        assert_eq!(
+            date(1582, 10, 4).add_days(1).unwrap().weekday(),
+            Some(Weekday::Friday)
+        );
+
+        // 从周一开始连续 7 天正好遍历周一到周日
+        let monday = date(2024, 5, 6);
+        for (offset, expected) in [
+            Weekday::Monday,
+            Weekday::Tuesday,
+            Weekday::Wednesday,
+            Weekday::Thursday,
+            Weekday::Friday,
+            Weekday::Saturday,
+            Weekday::Sunday,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                monday.add_days(offset as i64).unwrap().weekday(),
+                Some(expected)
+            );
+        }
+
+        // 非法日期返回 None
+        assert_eq!(date(1582, 10, 10).weekday(), None);
+        assert_eq!(date(0, 1, 1).weekday(), None);
+        assert_eq!(date(2023, 2, 29).weekday(), None);
+        assert_eq!(date(2024, 13, 1).weekday(), None);
+    }
+
+    /// 年内序数：核对平年/闰年首末日、世纪闰年、1582 年改历两侧的序数
+    /// 跳变，以及非法日期返回 `None`。
+    #[test]
+    fn test_day_of_year() {
+        assert_eq!(date(2024, 1, 1).day_of_year(), Some(1));
+        assert_eq!(date(2024, 3, 1).day_of_year(), Some(61)); // 31 + 29 + 1
+        assert_eq!(date(2023, 3, 1).day_of_year(), Some(60)); // 31 + 28 + 1
+        assert_eq!(date(2023, 12, 31).day_of_year(), Some(365));
+        assert_eq!(date(2024, 12, 31).day_of_year(), Some(366));
+        assert_eq!(date(1900, 12, 31).day_of_year(), Some(365)); // 世纪平年
+        assert_eq!(date(2000, 12, 31).day_of_year(), Some(366)); // 世纪闰年
+
+        // 1582 年改历：10-04 是儒略历第 277 天，10-15 是格里高利历第 288 天，
+        // 被跳过的 10 天不占序数。
+        assert_eq!(date(1582, 1, 1).day_of_year(), Some(1));
+        assert_eq!(date(1582, 10, 4).day_of_year(), Some(277));
+        assert_eq!(date(1582, 10, 15).day_of_year(), Some(288));
+
+        // 非法日期返回 None
+        assert_eq!(date(1582, 10, 10).day_of_year(), None);
+        assert_eq!(date(0, 1, 1).day_of_year(), None);
+        assert_eq!(date(2023, 2, 29).day_of_year(), None);
+    }
+
+    /// ISO 8601 周序数：核对年初/年末归入上一年的第 52/53 周、新年第 1 周、
+    /// 53 周年份、改历两侧与非法日期。
+    #[test]
+    fn test_week_of_year() {
+        // 2020 年有 53 周：2021-01-01（周五）属于上一年的第 53 周
+        assert_eq!(date(2021, 1, 1).week_of_year(), Some(53));
+        assert_eq!(date(2020, 12, 31).week_of_year(), Some(53));
+        // 含当年第一个星期四的那周是第 1 周
+        assert_eq!(date(2021, 1, 4).week_of_year(), Some(1));
+        assert_eq!(date(2024, 1, 1).week_of_year(), Some(1));
+        // 2015 年有 53 周：2016-01-01（周五）属于 2015 年第 53 周
+        assert_eq!(date(2016, 1, 1).week_of_year(), Some(53));
+        // 2019-12-30（周一）与 2024-12-30（周一）都属于下一年的第 1 周
+        assert_eq!(date(2019, 12, 30).week_of_year(), Some(1));
+        assert_eq!(date(2024, 12, 30).week_of_year(), Some(1));
+        // 周日仍属于当年的周
+        assert_eq!(date(2024, 12, 29).week_of_year(), Some(52));
+        assert_eq!(date(2024, 6, 15).week_of_year(), Some(24));
+
+        // 1582 年改历两侧按同一规则：所在周的星期四取真实日历日
+        assert_eq!(date(1582, 10, 4).week_of_year(), Some(40));
+        assert_eq!(date(1582, 10, 15).week_of_year(), Some(40));
+
+        // 非法日期返回 None
+        assert_eq!(date(1582, 10, 10).week_of_year(), None);
+        assert_eq!(date(0, 1, 1).week_of_year(), None);
+    }
+
+    /// Weekday 序号与中文名：ISO 1–7 双向转换、越界拒绝、周末判断与派生序关系。
+    #[test]
+    fn test_weekday_enum() {
+        for index in 1..=7u8 {
+            let weekday = Weekday::from_index(index).unwrap();
+            assert_eq!(weekday.as_index(), index);
+        }
+        assert_eq!(Weekday::from_index(0), None);
+        assert_eq!(Weekday::from_index(8), None);
+        assert_eq!(Weekday::from_index(1), Some(Weekday::Monday));
+        assert_eq!(Weekday::from_index(7), Some(Weekday::Sunday));
+        assert_eq!(Weekday::Monday.as_chinese(), "周一");
+        assert_eq!(Weekday::Sunday.as_chinese(), "周日");
+        assert!(Weekday::Saturday.is_weekend());
+        assert!(Weekday::Sunday.is_weekend());
+        assert!(!Weekday::Friday.is_weekend());
+        assert!(Weekday::Monday < Weekday::Sunday);
+    }
+
+    /// Display 输出与 `format_iso` 的字段规则一致；非法日期按字段原样输出。
+    #[test]
+    fn test_display() {
+        for valid in [
+            date(2024, 2, 29),
+            date(1, 1, 1),
+            date(-1, 12, 31),
+            date(10_000, 1, 2),
+            date(1582, 10, 4),
+        ] {
+            assert_eq!(valid.to_string(), valid.format_iso().unwrap());
+        }
+        assert_eq!(date(2024, 2, 29).to_string(), "2024-02-29");
+        assert_eq!(date(-1, 12, 31).to_string(), "-0001-12-31");
+        assert_eq!(date(10_000, 1, 2).to_string(), "+10000-01-02");
+        // 非法日期不校验，按字段原样输出
+        assert_eq!(date(2023, 2, 30).to_string(), "2023-02-30");
+        assert_eq!(date(0, 1, 1).to_string(), "+0000-01-01");
+        assert_eq!(date(1582, 10, 10).to_string(), "1582-10-10");
     }
 }

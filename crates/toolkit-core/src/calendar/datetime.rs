@@ -23,9 +23,10 @@
 //! 方法不会读取或换算系统本地时区，也不涉及夏令时。
 
 use crate::calendar::civil;
-use crate::calendar::date::Date;
+use crate::calendar::date::{Date, Weekday};
 use crate::calendar::iso::{self, IsoError};
 use crate::calendar::time::Time;
+use std::fmt::{Display, Formatter};
 
 const MILLIS_PER_SECOND: i128 = 1_000;
 const MILLIS_PER_MINUTE: i128 = 60 * MILLIS_PER_SECOND;
@@ -220,6 +221,49 @@ impl DateTime {
                 self.time.millisecond,
             )
         ))
+    }
+
+    /// 返回日期部分的星期，规则与 [`Date::weekday`] 相同；日期非法时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// let date_time = DateTime::from_ymd_hms(2024, 1, 1, 9, 5, 7).unwrap();
+    /// assert_eq!(date_time.weekday(), Some(Weekday::Monday));
+    /// ```
+    pub fn weekday(self) -> Option<Weekday> {
+        self.date.weekday()
+    }
+
+    /// 返回日期部分的年内序数，规则与 [`Date::day_of_year`] 相同。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let date_time = DateTime::from_ymd_hms(2024, 12, 31, 0, 0, 0).unwrap();
+    /// assert_eq!(date_time.day_of_year(), Some(366));
+    /// ```
+    pub fn day_of_year(self) -> Option<u16> {
+        self.date.day_of_year()
+    }
+
+    /// 返回日期部分所在的 ISO 周序数，规则与 [`Date::week_of_year`] 相同。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::datetime::DateTime;
+    ///
+    /// let date_time = DateTime::from_ymd_hms(2021, 1, 1, 0, 0, 0).unwrap();
+    /// assert_eq!(date_time.week_of_year(), Some(53));
+    /// ```
+    pub fn week_of_year(self) -> Option<u8> {
+        self.date.week_of_year()
     }
 
     /// 给日期部分加上 `days` 个真实日历日，时刻保持不变；负数表示向前减。
@@ -542,9 +586,65 @@ impl DateTime {
     }
 }
 
+/// 以 ISO 8601 扩展格式输出日期时间（`YYYY-MM-DDTHH:MM:SS.mmm`，与
+/// [`DateTime::format_iso`] 一致）。
+///
+/// 合法值的输出与 [`DateTime::format_iso`] 一致；非法值不校验，按日期与时刻
+/// 字段原样输出。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::datetime::DateTime;
+///
+/// let date_time = DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 8).unwrap();
+/// assert_eq!(date_time.to_string(), "2024-02-29T09:05:07.008");
+/// ```
+impl Display for DateTime {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}T{}", self.date, self.time)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 星期、年内序数与 ISO 周序数委托给日期部分；非法日期返回 `None`。
+    #[test]
+    fn test_date_attribute_delegates() {
+        let date_time = DateTime::from_ymd_hms(2024, 1, 1, 9, 5, 7).unwrap();
+        assert_eq!(date_time.weekday(), Some(Weekday::Monday));
+        assert_eq!(date_time.day_of_year(), Some(1));
+        assert_eq!(date_time.week_of_year(), Some(1));
+
+        let new_year = DateTime::from_ymd_hms(2021, 1, 1, 0, 0, 0).unwrap();
+        assert_eq!(new_year.weekday(), Some(Weekday::Friday));
+        assert_eq!(new_year.week_of_year(), Some(53));
+
+        let leap_day = DateTime::from_ymd_hms(2024, 2, 29, 12, 0, 0).unwrap();
+        assert_eq!(leap_day.day_of_year(), Some(60));
+        assert_eq!(leap_day.weekday(), Some(Weekday::Thursday));
+
+        // 非法日期构造出的 DateTime 同样返回 None
+        let invalid = DateTime {
+            date: Date::new(1582, 10, 10),
+            time: Time::from_hms(0, 0, 0).unwrap(),
+        };
+        assert_eq!(invalid.weekday(), None);
+        assert_eq!(invalid.day_of_year(), None);
+        assert_eq!(invalid.week_of_year(), None);
+    }
+
+    /// Display 输出 ISO 8601 日期时间，与 format_iso 一致。
+    #[test]
+    fn test_display() {
+        let date_time = DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 8).unwrap();
+        assert_eq!(date_time.to_string(), "2024-02-29T09:05:07.008");
+        assert_eq!(date_time.to_string(), date_time.format_iso().unwrap());
+        let boundary = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
+        assert_eq!(boundary.to_string(), "1582-10-04T23:59:59.000");
+    }
 
     fn at(
         year: i32,
