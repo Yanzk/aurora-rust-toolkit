@@ -455,6 +455,71 @@ impl Weekday {
     pub fn is_weekend(&self) -> bool {
         matches!(self, Self::Saturday | Self::Sunday)
     }
+
+    /// 返回星期的英文简称：“Mon”……“Sun”。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// assert_eq!(Weekday::Monday.as_english_abbrev(), "Mon");
+    /// assert_eq!(Weekday::Wednesday.as_english_abbrev(), "Wed");
+    /// assert_eq!(Weekday::Sunday.as_english_abbrev(), "Sun");
+    /// ```
+    pub fn as_english_abbrev(&self) -> &'static str {
+        match self {
+            Self::Monday => "Mon",
+            Self::Tuesday => "Tue",
+            Self::Wednesday => "Wed",
+            Self::Thursday => "Thu",
+            Self::Friday => "Fri",
+            Self::Saturday => "Sat",
+            Self::Sunday => "Sun",
+        }
+    }
+
+    /// 返回星期的英文全称：“Monday”……“Sunday”。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::date::Weekday;
+    ///
+    /// assert_eq!(Weekday::Monday.as_english_full(), "Monday");
+    /// assert_eq!(Weekday::Thursday.as_english_full(), "Thursday");
+    /// assert_eq!(Weekday::Sunday.as_english_full(), "Sunday");
+    /// ```
+    pub fn as_english_full(&self) -> &'static str {
+        match self {
+            Self::Monday => "Monday",
+            Self::Tuesday => "Tuesday",
+            Self::Wednesday => "Wednesday",
+            Self::Thursday => "Thursday",
+            Self::Friday => "Friday",
+            Self::Saturday => "Saturday",
+            Self::Sunday => "Sunday",
+        }
+    }
+}
+
+/// 以中文输出星期（“周一”……“周日”，与 [`Weekday::as_chinese`] 一致）。
+///
+/// 英文简称与全称分别见 [`Weekday::as_english_abbrev`] 与
+/// [`Weekday::as_english_full`]。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::date::Weekday;
+///
+/// assert_eq!(Weekday::Monday.to_string(), "周一");
+/// assert_eq!(Weekday::Sunday.to_string(), "周日");
+/// ```
+impl Display for Weekday {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.as_chinese())
+    }
 }
 
 /// 以 ISO 8601 扩展格式输出日期（`YYYY-MM-DD`，与 [`Date::format_iso`] 一致）。
@@ -1113,6 +1178,24 @@ mod tests {
         assert!(Weekday::Sunday.is_weekend());
         assert!(!Weekday::Friday.is_weekend());
         assert!(Weekday::Monday < Weekday::Sunday);
+    }
+
+    /// 七个变体的英文简称、英文全称与 Display：Display 与中文名一致。
+    #[test]
+    fn test_weekday_english_and_display() {
+        for (weekday, abbrev, full, chinese) in [
+            (Weekday::Monday, "Mon", "Monday", "周一"),
+            (Weekday::Tuesday, "Tue", "Tuesday", "周二"),
+            (Weekday::Wednesday, "Wed", "Wednesday", "周三"),
+            (Weekday::Thursday, "Thu", "Thursday", "周四"),
+            (Weekday::Friday, "Fri", "Friday", "周五"),
+            (Weekday::Saturday, "Sat", "Saturday", "周六"),
+            (Weekday::Sunday, "Sun", "Sunday", "周日"),
+        ] {
+            assert_eq!(weekday.as_english_abbrev(), abbrev);
+            assert_eq!(weekday.as_english_full(), full);
+            assert_eq!(weekday.to_string(), chinese);
+        }
     }
 
     /// Display 输出与 `format_iso` 的字段规则一致；非法日期按字段原样输出。
