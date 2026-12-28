@@ -700,8 +700,14 @@ assert_eq!(get_term_month(2024, 2, 4), Some(3));
 
 - 干支类型：`HeavenlyStem`（十天干）、`EarthlyBranch`（十二地支）、
   `GanZhi`（干支组合），均支持 `as_chinese()` 与 `as_pinyin()`；
-- 干支年：`year_ganzhi(year: i32) -> GanZhi`，按年份数字计算，支持任意 `i32` 年份，
-  不处理立春/春节的日期边界；
+- 干支年（农历年界）：`year_ganzhi(year: i32) -> GanZhi`，按农历正月初一换年，
+  用于黄历、生肖等日常民俗与官方农历，支持任意 `i32` 年份；
+- 干支年（农历年界·按日期）：`year_by_chinese_new_year(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  入参为公历日期，先换算所属农历年（春节换年）再取该农历年的干支；依赖 1900–2100
+  年农历表（公历 1900-01-31 至 2100-12-31），日期非法或超出数据范围时返回 `None`；
+- 干支年（立春年界）：`year_by_lichun(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  以立春当天换年，即八字、命理、风水所用的年柱；依据 1900–3000 年节气日期表判定
+  立春边界，只按日期分界、不区分交节时刻；年份越界或日期非法时返回 `None`；
 - 干支月：`month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
   依据 1900–3000 年的节气日期表，以立春、惊蛰等节气当天为分界，月干按该节气月所属
   干支年的年干（以立春为界）用五虎遁推算，并正确处理立春早于农历春节的年份；
@@ -718,10 +724,14 @@ assert_eq!(get_term_month(2024, 2, 4), Some(3));
 
 ```rust
 use aurora_toolkit_core::calendar::ganzhi::{
-    day_ganzhi, month_ganzhi, time_moment, year_ganzhi,
+    day_ganzhi, month_ganzhi, time_moment, year_by_chinese_new_year, year_by_lichun, year_ganzhi,
 };
 
 assert_eq!(year_ganzhi(2024).as_chinese(), "甲辰");
+assert_eq!(year_by_chinese_new_year(2024, 2, 9).unwrap().as_chinese(), "癸卯");
+assert_eq!(year_by_chinese_new_year(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+assert_eq!(year_by_lichun(2024, 2, 3).unwrap().as_chinese(), "癸卯");
+assert_eq!(year_by_lichun(2024, 2, 4).unwrap().as_chinese(), "甲辰");
 assert_eq!(month_ganzhi(2024, 2, 4).unwrap().as_chinese(), "丙寅");
 assert_eq!(month_ganzhi(2024, 2, 3).unwrap().as_chinese(), "乙丑");
 assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");

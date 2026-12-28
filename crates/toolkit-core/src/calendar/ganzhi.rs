@@ -12,6 +12,7 @@
 //! 年份数字，不会自动处理立春或春节交界。
 
 use crate::calendar::date::Date;
+use crate::calendar::lunar_calendar;
 use crate::calendar::solar_term;
 use std::fmt::{Display, Formatter};
 
@@ -395,15 +396,21 @@ fn ganzhi(index: i64) -> GanZhi {
     )
 }
 
-/// 根据年份计算干支纪年。
-/// 注意：干支纪年有两种算法
-/// * 农历年：以农历初一为界限，用于黄历、日历、生肖。即1900年正月初一之后，是庚子年
-/// * 立春切：以当年立春之后为界限，用于排八字、算年柱、择日。
+/// 根据农历年份计算干支纪年——以农历正月初一为岁首的民俗年界。
 ///
-/// 参数 `year` 为干支年的年份数字（例如 2024 年为甲辰年），
-/// 支持任意 `i32` 年份，结果以 60 年为一个周期。本函数只根据年份数字计算，
-/// 不处理立春或春节的日期边界；如果要根据具体公历日期判断干支年，需要先确定
-/// 该日期所属的干支年份后再调用本函数。
+/// 本函数按**农历年**划分岁首：干支随农历正月初一（春节）换年，用于黄历、
+/// 日历、生肖等日常民俗、官方农历与国民认知（例如 1900 年正月初一之后是庚子年，
+/// 2024 农历年为甲辰年、生肖属龙）。
+///
+/// 如果需要**八字、命理、风水**体系的干支纪年（以立春换年，即「立春切」），
+/// 请使用 [`year_by_lichun`]：它接受具体公历日期，在立春当天换岁；
+/// 立春早于春节的年份里，两套结果在年初若干天内不同（例如 2024 年立春为
+/// 2 月 4 日、春节为 2 月 10 日，2 月 4–9 日按立春已是甲辰年，
+/// 按农历仍属癸卯年）。
+///
+/// 参数 `year` 为农历年份数字，支持任意 `i32` 年份，结果以 60 年为一个周期；
+/// 本函数只根据年份数字计算，不处理具体日期边界。已知公历日期、想求该日期
+/// 所属农历年的干支时请使用 [`year_by_chinese_new_year`]。
 ///
 /// 基准：1900 年为庚子年，对应六十甲子索引 36，因此索引等价于
 /// `(year - 1900 + 36) mod 60 = (year + 56) mod 60`。
@@ -423,6 +430,88 @@ pub fn year_ganzhi(year: i32) -> GanZhi {
     // (year - 1900 + 36) mod 60 = (year + 56) mod 60
     let index = i64::from(year) + 56;
     ganzhi(index)
+}
+
+/// 根据公历日期计算以立春换年的干支纪年——即八字、命理、风水所用的年柱。
+///
+/// 干支年以立春为岁首切换：立春当天起算入新的干支年，立春之前仍属上一干支年。
+/// 这与按农历正月初一换年的 [`year_ganzhi`]（黄历、生肖等民俗用途）相对；
+/// 立春早于春节的年份里，两套年界在年初若干天内结果不同（例如 2024 年立春为
+/// 2 月 4 日、春节为 2 月 10 日，2 月 4–9 日按本函数已是甲辰年，
+/// 按农历年界仍属癸卯年）。
+///
+/// 本函数只按日期分界：立春当天即视为进入新的干支年，不区分交节的具体时刻。
+///
+/// - `year`：公历年份，支持 1900–3000；
+/// - `month`：公历月份，取值 1–12；
+/// - `day`：公历日期，需为当月合法日期。
+///
+/// 年份越界或日期非法时返回 `None`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::year_by_lichun;
+///
+/// // 2024 年立春为 2 月 4 日：立春前属癸卯年，立春起为甲辰年
+/// assert_eq!(year_by_lichun(2024, 2, 3).unwrap().as_chinese(), "癸卯");
+/// assert_eq!(year_by_lichun(2024, 2, 4).unwrap().as_chinese(), "甲辰");
+/// // 2025 年立春为 2 月 3 日
+/// assert_eq!(year_by_lichun(2025, 2, 2).unwrap().as_chinese(), "甲辰");
+/// assert_eq!(year_by_lichun(2025, 2, 3).unwrap().as_chinese(), "乙巳");
+/// assert_eq!(year_by_lichun(2024, 2, 30), None);
+/// ```
+pub fn year_by_lichun(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+    let term_month = solar_term::get_term_month(year, month, day)?;
+
+    // 立春之前仍属上一干支年：公历 1 月以及立春前的 2 月需要把年份减 1。
+    // 注意不能只根据 term_month <= 2 判断，因为 12 月的子月同样返回 1，
+    // 但它仍属于当年的干支年。
+    let solar_year = if month <= 2 && term_month <= 2 {
+        year - 1
+    } else {
+        year
+    };
+
+    Some(year_ganzhi(solar_year))
+}
+
+/// 根据公历日期计算所属农历年的干支纪年——即农历年界（春节换年）的日期入参版本。
+///
+/// 先把公历日期换算为所属农历年（春节前属上一农历年、春节起属当年农历年），
+/// 再按 [`year_ganzhi`] 取该农历年的干支，用于黄历、生肖等日常民俗、官方农历
+/// 与国民认知场景中「这个日期属于哪个农历年」的判断。
+///
+/// 与按立春换年的 [`year_by_lichun`] 相对：立春早于春节的年份里，两套结果
+/// 在春节前的若干天内不同（例如 1984 年春节为 2 月 2 日、立春为 2 月 4 日，
+/// 2 月 3 日按农历年界已是甲子年，按立春年界仍属癸亥年）。
+///
+/// 农历换算依赖 1900–2100 年数据表：
+///
+/// - `year`：公历年份；
+/// - `month`：公历月份，取值 1–12；
+/// - `day`：公历日期，需为当月合法日期。
+///
+/// 日期非法、早于 1900-01-31（农历 1900 年正月初一）或超出 2100-12-31 时返回 `None`。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::ganzhi::year_by_chinese_new_year;
+///
+/// // 2024 年春节为 2 月 10 日：此前属 2023 癸卯年，当日起属 2024 甲辰年
+/// assert_eq!(year_by_chinese_new_year(2024, 2, 9).unwrap().as_chinese(), "癸卯");
+/// assert_eq!(year_by_chinese_new_year(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+/// // 1900-01-31 之前没有农历数据
+/// assert_eq!(year_by_chinese_new_year(1900, 1, 1), None);
+/// assert_eq!(year_by_chinese_new_year(2024, 2, 30), None);
+/// ```
+pub fn year_by_chinese_new_year(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+    if !super::civil::is_valid_solar(year, month, day) {
+        return None;
+    }
+    let lunar = lunar_calendar::solar_to_lunar(Date::new(year, month, day))?;
+    Some(year_ganzhi(lunar.year))
 }
 
 /// 根据公历日期计算干支月。
@@ -685,6 +774,80 @@ mod tests {
         assert_eq!(year_ganzhi(2024), year_ganzhi(2024 + 60));
         assert_eq!(year_ganzhi(2024), year_ganzhi(2024 - 60));
         assert_eq!(year_ganzhi(i32::MAX), year_ganzhi(i32::MAX - 60));
+    }
+
+    /// 立春年界：立春当天换岁、立春前属上一干支年，与农历年界的差异，
+    /// 以及非法日期、越界年份返回 `None`。
+    #[test]
+    fn test_year_by_lichun() {
+        // 2024 年立春 2 月 4 日：立春前属癸卯年，立春起为甲辰年
+        assert_eq!(year_by_lichun(2024, 2, 3).unwrap().as_chinese(), "癸卯");
+        assert_eq!(year_by_lichun(2024, 2, 4).unwrap().as_chinese(), "甲辰");
+        // 2025 年立春 2 月 3 日
+        assert_eq!(year_by_lichun(2025, 2, 2).unwrap().as_chinese(), "甲辰");
+        assert_eq!(year_by_lichun(2025, 2, 3).unwrap().as_chinese(), "乙巳");
+        // 1 月恒在立春前，属上一干支年；12 月的子月仍属当年干支年
+        assert_eq!(year_by_lichun(2024, 1, 15).unwrap().as_chinese(), "癸卯");
+        assert_eq!(year_by_lichun(2024, 12, 27).unwrap().as_chinese(), "甲辰");
+        // 1984 年春节 2 月 2 日、立春 2 月 4 日：2 月 3 日按农历年界已入甲子年，
+        // 按立春年界仍属癸亥年
+        assert_eq!(year_ganzhi(1984).as_chinese(), "甲子");
+        assert_eq!(year_by_lichun(1984, 2, 3).unwrap().as_chinese(), "癸亥");
+        assert_eq!(year_by_lichun(1984, 2, 4).unwrap().as_chinese(), "甲子");
+        // 非法日期与越界年份返回 None
+        assert_eq!(year_by_lichun(2024, 2, 30), None);
+        assert_eq!(year_by_lichun(0, 1, 1), None);
+        assert_eq!(year_by_lichun(1899, 6, 1), None);
+        assert_eq!(year_by_lichun(3001, 6, 1), None);
+    }
+
+    /// 农历年界（春节换年）：公历日期所属农历年的干支，春节前后分属不同农历年，
+    /// 与立春年界在年初的差异，以及非法日期、数据范围之外返回 `None`。
+    #[test]
+    fn test_year_by_chinese_new_year() {
+        // 2024 年春节 2 月 10 日：此前属 2023 癸卯年，当日起属 2024 甲辰年
+        assert_eq!(
+            year_by_chinese_new_year(2024, 2, 9).unwrap().as_chinese(),
+            "癸卯"
+        );
+        assert_eq!(
+            year_by_chinese_new_year(2024, 2, 10).unwrap().as_chinese(),
+            "甲辰"
+        );
+        // 1 月恒在春节前属上一农历年，12 月属当年农历年
+        assert_eq!(
+            year_by_chinese_new_year(2024, 1, 15).unwrap().as_chinese(),
+            "癸卯"
+        );
+        assert_eq!(
+            year_by_chinese_new_year(2024, 12, 27).unwrap().as_chinese(),
+            "甲辰"
+        );
+        // 1984 年春节 2 月 2 日：2 月 1 日属癸亥年，2 月 2 日起属甲子年
+        assert_eq!(
+            year_by_chinese_new_year(1984, 2, 1).unwrap().as_chinese(),
+            "癸亥"
+        );
+        assert_eq!(
+            year_by_chinese_new_year(1984, 2, 2).unwrap().as_chinese(),
+            "甲子"
+        );
+        // 与立春年界的差异：1984-02-03 农历已入甲子年，立春年界仍属癸亥年
+        assert_eq!(
+            year_by_chinese_new_year(1984, 2, 3).unwrap().as_chinese(),
+            "甲子"
+        );
+        assert_eq!(year_by_lichun(1984, 2, 3).unwrap().as_chinese(), "癸亥");
+        // 农历表起点当天可用：1900-01-31 即农历 1900 年正月初一
+        assert_eq!(
+            year_by_chinese_new_year(1900, 1, 31).unwrap().as_chinese(),
+            "庚子"
+        );
+        // 非法日期与农历数据范围之外返回 None
+        assert_eq!(year_by_chinese_new_year(2024, 2, 30), None);
+        assert_eq!(year_by_chinese_new_year(0, 1, 1), None);
+        assert_eq!(year_by_chinese_new_year(1900, 1, 1), None);
+        assert_eq!(year_by_chinese_new_year(2101, 6, 1), None);
     }
 
     /// 月干支分界：用节气交接日前后的已知日期验证干支月切换，
