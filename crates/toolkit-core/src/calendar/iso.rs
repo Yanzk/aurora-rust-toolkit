@@ -12,7 +12,8 @@
 //!   [`DateTime`](super::datetime::DateTime) 另实现
 //!   [`FromStr`](std::str::FromStr) 实用解析（`parse_iso` 的超集，额外接受单个
 //!   半角空格分隔，不接受小写 `t`）；
-//! - 格式化只接受合法值，非法值返回 `None`；解析成功时返回合法值。
+//! - 格式化只接受合法值，非法值返回 [`CalendarError`](super::CalendarError)；
+//!   解析成功时返回合法值。
 
 use std::error::Error;
 use std::fmt::{Display, Formatter};

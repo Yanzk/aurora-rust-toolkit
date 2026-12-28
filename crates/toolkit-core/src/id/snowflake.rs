@@ -942,7 +942,7 @@ mod tests {
         assert_eq!(snowflake.next_timestamp_at(base).unwrap(), base);
         let first = snowflake.sequence;
         assert_eq!(first, random_sequence(base, MAX_RANDOM_LIMIT));
-        assert!(first <= MAX_RANDOM_LIMIT - 1);
+        assert!(first < MAX_RANDOM_LIMIT);
 
         assert_eq!(snowflake.next_timestamp_at(base).unwrap(), base);
         assert_eq!(snowflake.sequence, first + 1);

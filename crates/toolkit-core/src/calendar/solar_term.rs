@@ -7,24 +7,34 @@
 //! - [`SolarTerm`]：二十四节气枚举及其中文、拼音名称；
 //! - [`get_solar_term`]：查询指定公历日期对应的 [`SolarTerm`]；
 //! - [`get_solar_term_name`]：查询指定公历日期对应的节气名称；
-//! - [`get_term_solar_date`]：查询指定年份、节气序号对应的公历日期；
-//! - [`get_term_month`]：查询指定公历日期对应的节气月序。
+//! - [`get_term_solar_date`]：查询指定年份和节气对应的公历日期；
+//! - [`get_term_month`]：查询指定公历日期对应的节气月地支。
 //!
 //! # 示例
 //!
 //! ```
-//! use aurora_toolkit_core::calendar::solar_term::get_solar_term_name;
+//! use aurora_toolkit_core::calendar::{solar_term::get_solar_term_name, CalendarError};
 //!
-//! assert_eq!(get_solar_term_name(2024, 2, 4), Some("立春"));
-//! assert_eq!(get_solar_term_name(2024, 2, 5), None);
-//! assert_eq!(get_solar_term_name(2101, 1, 5), Some("小寒"));
-//! assert_eq!(get_solar_term_name(3001, 1, 5), None);
+//! assert_eq!(get_solar_term_name(2024, 2, 4), Ok(Some("立春")));
+//! assert_eq!(get_solar_term_name(2024, 2, 5), Ok(None));
+//! assert_eq!(get_solar_term_name(2101, 1, 5), Ok(Some("小寒")));
+//! assert!(matches!(
+//!     get_solar_term_name(3001, 1, 5),
+//!     Err(CalendarError::YearOutOfRange {
+//!         year: 3001,
+//!         min: 1900,
+//!         max: 3000
+//!     })
+//! ));
 //! ```
 //!
-//! 当前支持 1900-01-01 至 3000-12-31。年份越界、日期非法时返回 `None`；
-//! [`get_solar_term`] 与 [`get_solar_term_name`] 在当天不是节气时也返回 `None`。
+//! 当前支持 1900-01-01 至 3000-12-31。年份越界、日期非法或节气数据异常时返回
+//! [`CalendarError`]；[`get_solar_term`] 与 [`get_solar_term_name`] 在当天不是
+//! 节气时返回 `Ok(None)`。
 
+use super::error::{CalendarError, CalendarResult};
 use crate::calendar::date::Date;
+use crate::calendar::ganzhi::EarthlyBranch;
 use std::fmt::{Display, Formatter};
 
 /// 1900–3000 各年的 24 节气日期速查表（共 1101 年）
@@ -1150,8 +1160,8 @@ const TERMS_NAME: &[&str] = &[
 
 /// 二十四节气。
 ///
-/// 枚举顺序与 [`get_term_solar_date`] 使用的节气序号一致：小寒=1、大寒=2、
-/// 立春=3、……、冬至=24。
+/// 枚举声明顺序与 [`SolarTerm::as_index`] / [`SolarTerm::from_index`] 使用的
+/// 节气序号一致：小寒=1、大寒=2、立春=3、……、冬至=24。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolarTerm {
     /// 小寒
@@ -1207,19 +1217,34 @@ pub enum SolarTerm {
 impl SolarTerm {
     /// 按节气序号获取节气。
     ///
-    /// `index` 取值 1–24（小寒=1、大寒=2、立春=3、……、冬至=24），越界返回 `None`。
+    /// `index` 取值 1–24（小寒=1、大寒=2、立春=3、……、冬至=24）。越界时返回
+    /// [`CalendarError::IndexOutOfRange`]。
     ///
     /// # 示例
     ///
     /// ```
-    /// use aurora_toolkit_core::calendar::solar_term::SolarTerm;
+    /// use aurora_toolkit_core::calendar::{solar_term::SolarTerm, CalendarError};
     ///
-    /// assert_eq!(SolarTerm::from_index(1).map(|t| t.as_chinese()), Some("小寒"));
-    /// assert_eq!(SolarTerm::from_index(3), Some(SolarTerm::LiChun));
-    /// assert_eq!(SolarTerm::from_index(0), None);
-    /// assert_eq!(SolarTerm::from_index(25), None);
+    /// assert_eq!(SolarTerm::from_index(1).map(|t| t.as_chinese()), Ok("小寒"));
+    /// assert_eq!(SolarTerm::from_index(3), Ok(SolarTerm::LiChun));
+    /// assert!(matches!(
+    ///     SolarTerm::from_index(0),
+    ///     Err(CalendarError::IndexOutOfRange {
+    ///         index: 0,
+    ///         min: 1,
+    ///         max: 24
+    ///     })
+    /// ));
+    /// assert!(matches!(
+    ///     SolarTerm::from_index(25),
+    ///     Err(CalendarError::IndexOutOfRange {
+    ///         index: 25,
+    ///         min: 1,
+    ///         max: 24
+    ///     })
+    /// ));
     /// ```
-    pub fn from_index(index: u8) -> Option<Self> {
+    pub fn from_index(index: u8) -> CalendarResult<Self> {
         let term = match index {
             1 => Self::XiaoHan,
             2 => Self::DaHan,
@@ -1245,9 +1270,15 @@ impl SolarTerm {
             22 => Self::XiaoXue,
             23 => Self::DaXue,
             24 => Self::DongZhi,
-            _ => return None,
+            _ => {
+                return Err(CalendarError::IndexOutOfRange {
+                    index: i64::from(index),
+                    min: 1,
+                    max: 24,
+                });
+            }
         };
-        Some(term)
+        Ok(term)
     }
 
     /// 返回节气在一年中的序号（小寒=1、大寒=2、……、冬至=24）。
@@ -1381,23 +1412,42 @@ fn term_dates_in_segment(year: i32, segment: usize) -> Option<[u8; 4]> {
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 年份越界、日期非法或当天不是节气时返回 `None`。
+/// 年份越界时返回 [`CalendarError::YearOutOfRange`]，日期非法时返回
+/// [`CalendarError::InvalidDate`]，节气数据异常时返回 [`CalendarError::DataError`]；
+/// 当天不是节气时返回 `Ok(None)`。
 ///
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::solar_term::{get_solar_term, SolarTerm};
+/// use aurora_toolkit_core::calendar::{solar_term::{get_solar_term, SolarTerm}, CalendarError};
 ///
-/// assert_eq!(get_solar_term(2024, 1, 6), Some(SolarTerm::XiaoHan));
-/// assert_eq!(get_solar_term(2024, 2, 4), Some(SolarTerm::LiChun));
-/// assert_eq!(get_solar_term(2024, 2, 5), None);
+/// assert_eq!(get_solar_term(2024, 1, 6), Ok(Some(SolarTerm::XiaoHan)));
+/// assert_eq!(get_solar_term(2024, 2, 4), Ok(Some(SolarTerm::LiChun)));
+/// assert_eq!(get_solar_term(2024, 2, 5), Ok(None));
+/// assert!(matches!(
+///     get_solar_term(2024, 13, 1),
+///     Err(CalendarError::InvalidDate {
+///         year: 2024,
+///         month: 13,
+///         day: 1
+///     })
+/// ));
 /// ```
-pub fn get_solar_term(year: i32, month: u8, day: u8) -> Option<SolarTerm> {
-    if !(YEAR_START..=YEAR_END).contains(&year) || !super::civil::is_valid_solar(year, month, day) {
-        return None;
+pub fn get_solar_term(year: i32, month: u8, day: u8) -> CalendarResult<Option<SolarTerm>> {
+    if !(YEAR_START..=YEAR_END).contains(&year) {
+        return Err(CalendarError::YearOutOfRange {
+            year: i64::from(year),
+            min: i64::from(YEAR_START),
+            max: i64::from(YEAR_END),
+        });
+    }
+    if !super::civil::is_valid_solar(year, month, day) {
+        return Err(CalendarError::InvalidDate { year, month, day });
     }
     let segment = ((month - 1) / 2) as usize;
-    let term_segment = term_dates_in_segment(year, segment)?;
+    let term_segment = term_dates_in_segment(year, segment).ok_or(CalendarError::DataError {
+        context: "solar term table",
+    })?;
     // 奇数月份的节气在前2个，偶数月份的节气在后两个
     let off_set = if (month & 1) == 1 { 0 } else { 2 };
     let index = if day == term_segment[off_set] {
@@ -1405,9 +1455,12 @@ pub fn get_solar_term(year: i32, month: u8, day: u8) -> Option<SolarTerm> {
     } else if day == term_segment[off_set + 1] {
         segment * 4 + off_set + 2
     } else {
-        return None;
+        return Ok(None);
     };
-    SolarTerm::from_index(u8::try_from(index).ok()?)
+    let index = u8::try_from(index).map_err(|_| CalendarError::DataError {
+        context: "solar term table",
+    })?;
+    Ok(Some(SolarTerm::from_index(index)?))
 }
 
 /// 根据公历日期查询当天的节气名称。
@@ -1416,121 +1469,176 @@ pub fn get_solar_term(year: i32, month: u8, day: u8) -> Option<SolarTerm> {
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 年份越界、日期非法或当天不是节气时返回 `None`。
+/// 错误条件与 [`get_solar_term`] 相同；当天不是节气时返回 `Ok(None)`。
 ///
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::solar_term::get_solar_term_name;
+/// use aurora_toolkit_core::calendar::{solar_term::get_solar_term_name, CalendarError};
 ///
-/// assert_eq!(get_solar_term_name(2024, 1, 6), Some("小寒"));
-/// assert_eq!(get_solar_term_name(2024, 2, 4), Some("立春"));
-/// assert_eq!(get_solar_term_name(2024, 2, 5), None);
-/// assert_eq!(get_solar_term_name(2024, 13, 1), None);
+/// assert_eq!(get_solar_term_name(2024, 1, 6), Ok(Some("小寒")));
+/// assert_eq!(get_solar_term_name(2024, 2, 4), Ok(Some("立春")));
+/// assert_eq!(get_solar_term_name(2024, 2, 5), Ok(None));
+/// assert!(matches!(
+///     get_solar_term_name(2024, 13, 1),
+///     Err(CalendarError::InvalidDate {
+///         year: 2024,
+///         month: 13,
+///         day: 1
+///     })
+/// ));
 /// ```
-pub fn get_solar_term_name(year: i32, month: u8, day: u8) -> Option<&'static str> {
-    get_solar_term(year, month, day).map(|term| term.as_chinese())
+pub fn get_solar_term_name(year: i32, month: u8, day: u8) -> CalendarResult<Option<&'static str>> {
+    Ok(get_solar_term(year, month, day)?.map(|term| term.as_chinese()))
 }
 
-/// 根据年份和节气序号查询该节气的公历日期。
-///
-/// 节气序号按二十四节气的固定顺序排列：小寒为 1、大寒为 2、立春为 3、……、冬至为 24。
+/// 根据年份和节气查询该节气的公历日期。
 ///
 /// - `year`：公历年份，支持 1900–3000；
-/// - `term_index`：节气序号，取值 1–24。
+/// - `term`：要查询的节气。
 ///
-/// 年份越界、节气序号不在 1–24 或节气日期数据异常时返回 `None`。
+/// 年份越界时返回 [`CalendarError::YearOutOfRange`]，节气数据异常或计算结果
+/// 不是合法日期时返回 [`CalendarError::DataError`]。
+///
+/// 如果节气序号来自外部数字，可先通过 [`SolarTerm::from_index`] 转换；序号不在
+/// 1–24 时该函数返回 [`CalendarError::IndexOutOfRange`]。
 ///
 /// # 示例
 ///
 /// ```
 /// use aurora_toolkit_core::calendar::date::Date;
-/// use aurora_toolkit_core::calendar::solar_term::get_term_solar_date;
+/// use aurora_toolkit_core::calendar::solar_term::{get_term_solar_date, SolarTerm};
+/// use aurora_toolkit_core::calendar::CalendarError;
 ///
 /// assert_eq!(
-///     get_term_solar_date(2024, 1),
-///     Some(Date { year: 2024, month: 1, day: 6 })
+///     get_term_solar_date(2024, SolarTerm::XiaoHan),
+///     Ok(Date { year: 2024, month: 1, day: 6 })
 /// );
 /// assert_eq!(
-///     get_term_solar_date(2024, 3),
-///     Some(Date { year: 2024, month: 2, day: 4 })
+///     get_term_solar_date(2024, SolarTerm::LiChun),
+///     Ok(Date { year: 2024, month: 2, day: 4 })
 /// );
-/// assert_eq!(get_term_solar_date(2024, 0), None);
-/// assert_eq!(get_term_solar_date(2024, 25), None);
+/// assert!(matches!(
+///     SolarTerm::from_index(25),
+///     Err(CalendarError::IndexOutOfRange {
+///         index: 25,
+///         min: 1,
+///         max: 24
+///     })
+/// ));
 /// ```
-pub fn get_term_solar_date(year: i32, term_index: u8) -> Option<Date> {
+pub fn get_term_solar_date(year: i32, term: SolarTerm) -> CalendarResult<Date> {
     if !(YEAR_START..=YEAR_END).contains(&year) {
-        return None;
+        return Err(CalendarError::YearOutOfRange {
+            year: i64::from(year),
+            min: i64::from(YEAR_START),
+            max: i64::from(YEAR_END),
+        });
     }
-    if term_index == 0 || usize::from(term_index) > TERMS_NAME.len() {
-        return None;
+    let term_index = term.as_index();
+    if usize::from(term_index) > TERMS_NAME.len() {
+        return Err(CalendarError::DataError {
+            context: "solar term index",
+        });
     }
 
     // 计算节气所在的月份
-    let month = (term_index + 1) / 2;
+    let month = term_index.div_ceil(2);
     let segment = (month - 1) / 2;
-    let term_segment = term_dates_in_segment(year, usize::from(segment))?;
+    let term_segment =
+        term_dates_in_segment(year, usize::from(segment)).ok_or(CalendarError::DataError {
+            context: "solar term table",
+        })?;
 
     // 计算节气 term_index 是所在段内第几个节气
     let segment_index = (term_index - 1) % 4;
-    let day = *term_segment.get(usize::from(segment_index))?;
+    let day = *term_segment
+        .get(usize::from(segment_index))
+        .ok_or(CalendarError::DataError {
+            context: "solar term table",
+        })?;
     if !super::civil::is_valid_solar(year, month, day) {
-        return None;
+        return Err(CalendarError::DataError {
+            context: "solar term date",
+        });
     }
 
-    Some(Date { year, month, day })
+    Ok(Date { year, month, day })
 }
 
-/// 根据公历日期查询对应的节气月序（用于天干地支纪月）。
+/// 根据公历日期查询对应的节气月地支（用于天干地支纪月）。
 ///
 /// 干支纪月按节气划分，不按农历月份划分。节气依据太阳历，没有闰月，全年恰好分为
-/// 12 个节气月；以每个公历月的第一个节气（节）为分界，节气月序为 1–12：
+/// 12 个节气月；以每个公历月的第一个节气（节）为分界：
 ///
-/// - 小寒至立春（不含）为丑月 2；
-/// - 立春至惊蛰（不含）为寅月 3；
+/// - 小寒至立春（不含）为丑月；
+/// - 立春至惊蛰（不含）为寅月；
 /// - ……
-/// - 大雪至小寒（不含）为子月 1。
+/// - 大雪至小寒（不含）为子月。
+///
+/// 本函数返回节气月对应的地支：子月为 [`EarthlyBranch::Zi`]，丑月为
+/// [`EarthlyBranch::Chou`]，依次类推；不是公历月份，也不是农历月份。
+/// 只按日期分界：交节当天即视为进入新的节气月，不区分交节的具体时刻。
 ///
 /// - `year`：公历年份，支持 1900–3000；
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 年份越界或日期非法时返回 `None`。本函数返回的是节气月序，即
-/// 1=子月、2=丑月、…、12=亥月，不是公历月份，也不是农历月份。
-/// 只按日期分界：交节当天即视为进入新的节气月，不区分交节的具体时刻。
+/// 年份越界时返回 [`CalendarError::YearOutOfRange`]，日期非法时返回
+/// [`CalendarError::InvalidDate`]，节气数据异常时返回 [`CalendarError::DataError`]。
 ///
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::solar_term::get_term_month;
+/// use aurora_toolkit_core::calendar::ganzhi::EarthlyBranch;
+/// use aurora_toolkit_core::calendar::{solar_term::get_term_month, CalendarError};
 ///
-/// // 2024-01-05 在小寒（2024-01-06）之前，属于子月 1
-/// assert_eq!(get_term_month(2024, 1, 5), Some(1));
-/// // 2024-01-06 小寒当天开始为丑月 2
-/// assert_eq!(get_term_month(2024, 1, 6), Some(2));
+/// // 2024-01-05 在小寒（2024-01-06）之前，属于子月
+/// assert_eq!(get_term_month(2024, 1, 5), Ok(EarthlyBranch::Zi));
+/// // 2024-01-06 小寒当天开始为丑月
+/// assert_eq!(get_term_month(2024, 1, 6), Ok(EarthlyBranch::Chou));
 /// // 大寒（2024-01-20）是月中节气，不切换节气月
-/// assert_eq!(get_term_month(2024, 1, 20), Some(2));
-/// // 2024-02-04 立春当天开始为寅月 3
-/// assert_eq!(get_term_month(2024, 2, 4), Some(3));
-/// assert_eq!(get_term_month(2024, 2, 30), None);
+/// assert_eq!(get_term_month(2024, 1, 20), Ok(EarthlyBranch::Chou));
+/// // 2024-02-04 立春当天开始为寅月
+/// assert_eq!(get_term_month(2024, 2, 4), Ok(EarthlyBranch::Yin));
+/// assert!(matches!(
+///     get_term_month(2024, 2, 30),
+///     Err(CalendarError::InvalidDate {
+///         year: 2024,
+///         month: 2,
+///         day: 30
+///     })
+/// ));
 /// ```
-pub fn get_term_month(year: i32, month: u8, day: u8) -> Option<u8> {
-    if !(YEAR_START..=YEAR_END).contains(&year) || !super::civil::is_valid_solar(year, month, day) {
-        return None;
+pub fn get_term_month(year: i32, month: u8, day: u8) -> CalendarResult<EarthlyBranch> {
+    if !(YEAR_START..=YEAR_END).contains(&year) {
+        return Err(CalendarError::YearOutOfRange {
+            year: i64::from(year),
+            min: i64::from(YEAR_START),
+            max: i64::from(YEAR_END),
+        });
+    }
+    if !super::civil::is_valid_solar(year, month, day) {
+        return Err(CalendarError::InvalidDate { year, month, day });
     }
 
     let segment = (month - 1) / 2;
-    let term_segment = term_dates_in_segment(year, usize::from(segment))?;
+    let term_segment =
+        term_dates_in_segment(year, usize::from(segment)).ok_or(CalendarError::DataError {
+            context: "solar term table",
+        })?;
 
     // 奇数月份的节气在前2个，偶数月份的节气在后两个
     let off_set = if (month & 1) == 1 { 0 } else { 2 };
 
-    // 阳历月的第一个节气日为分界线：阳历1月，涉及到小寒(不含)前为子月，小寒之后为寅月。这里index初始为1对应子月
-    if day < term_segment[off_set] {
-        Some(month)
+    // 阳历月的第一个节气日为分界线：在此之前仍属上一节气月，
+    // 从当天起进入本月对应的节气月。
+    let branch_index = if day < term_segment[off_set] {
+        i32::from(month) - 1
     } else {
-        Some(month % 12 + 1)
-    }
+        i32::from(month % 12)
+    };
+    Ok(EarthlyBranch::from_index(branch_index))
 }
 
 /// 输出节气的中文名称，例如 `小寒`、`冬至`。
@@ -1593,7 +1701,7 @@ mod tests {
         for (month, day, name) in expected {
             assert_eq!(
                 get_solar_term_name(2024, month, day),
-                Some(name),
+                Ok(Some(name)),
                 "2024-{:02}-{:02} 应返回节气 {}",
                 month,
                 day,
@@ -1602,133 +1710,346 @@ mod tests {
         }
 
         // 节气前后相邻日期不是节气
-        assert_eq!(get_solar_term_name(2024, 2, 3), None);
-        assert_eq!(get_solar_term_name(2024, 2, 5), None);
-        assert_eq!(get_solar_term_name(2024, 12, 20), None);
-        assert_eq!(get_solar_term_name(2024, 12, 22), None);
+        assert_eq!(get_solar_term_name(2024, 2, 3), Ok(None));
+        assert_eq!(get_solar_term_name(2024, 2, 5), Ok(None));
+        assert_eq!(get_solar_term_name(2024, 12, 20), Ok(None));
+        assert_eq!(get_solar_term_name(2024, 12, 22), Ok(None));
     }
 
     #[test]
     fn test_get_solar_term_name_boundary_years() {
-        assert_eq!(get_solar_term_name(1900, 1, 6), Some("小寒"));
-        assert_eq!(get_solar_term_name(1900, 12, 22), Some("冬至"));
-        assert_eq!(get_solar_term_name(2100, 1, 5), Some("小寒"));
-        assert_eq!(get_solar_term_name(2100, 12, 22), Some("冬至"));
-        assert_eq!(get_solar_term_name(2101, 1, 5), Some("小寒"));
-        assert_eq!(get_solar_term_name(3000, 1, 6), Some("小寒"));
-        assert_eq!(get_solar_term_name(3000, 12, 22), Some("冬至"));
+        assert_eq!(get_solar_term_name(1900, 1, 6), Ok(Some("小寒")));
+        assert_eq!(get_solar_term_name(1900, 12, 22), Ok(Some("冬至")));
+        assert_eq!(get_solar_term_name(2100, 1, 5), Ok(Some("小寒")));
+        assert_eq!(get_solar_term_name(2100, 12, 22), Ok(Some("冬至")));
+        assert_eq!(get_solar_term_name(2101, 1, 5), Ok(Some("小寒")));
+        assert_eq!(get_solar_term_name(3000, 1, 6), Ok(Some("小寒")));
+        assert_eq!(get_solar_term_name(3000, 12, 22), Ok(Some("冬至")));
 
-        assert_eq!(get_solar_term_name(1899, 1, 6), None);
-        assert_eq!(get_solar_term_name(3001, 1, 5), None);
-        assert_eq!(get_solar_term_name(i32::MIN, 1, 1), None);
-        assert_eq!(get_solar_term_name(i32::MAX, 1, 1), None);
+        assert_eq!(
+            get_solar_term_name(1899, 1, 6),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(3001, 1, 5),
+            Err(CalendarError::YearOutOfRange {
+                year: 3001,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(i32::MIN, 1, 1),
+            Err(CalendarError::YearOutOfRange {
+                year: i64::from(i32::MIN),
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(i32::MAX, 1, 1),
+            Err(CalendarError::YearOutOfRange {
+                year: i64::from(i32::MAX),
+                min: 1900,
+                max: 3000
+            })
+        );
+
+        // 年份范围先于日期合法性校验
+        assert_eq!(
+            get_solar_term_name(1899, 13, 32),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 3000
+            })
+        );
     }
 
     #[test]
     fn test_get_solar_term_name_invalid_dates() {
         // 月份非法（尤其月份 0 会触发 (month - 1) 下溢）
-        assert_eq!(get_solar_term_name(2024, 0, 1), None);
-        assert_eq!(get_solar_term_name(2024, 13, 1), None);
-        assert_eq!(get_solar_term_name(2024, u8::MAX, 1), None);
+        assert_eq!(
+            get_solar_term_name(2024, 0, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 0,
+                day: 1
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(2024, 13, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 13,
+                day: 1
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(2024, u8::MAX, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: u8::MAX,
+                day: 1
+            })
+        );
 
         // 日期非法
-        assert_eq!(get_solar_term_name(2024, 2, 0), None);
-        assert_eq!(get_solar_term_name(2024, 2, 30), None);
-        assert_eq!(get_solar_term_name(2023, 2, 29), None);
-        assert_eq!(get_solar_term_name(2024, 4, 31), None);
-        assert_eq!(get_solar_term_name(2024, 1, u8::MAX), None);
+        assert_eq!(
+            get_solar_term_name(2024, 2, 0),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 2,
+                day: 0
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(2024, 2, 30),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 2,
+                day: 30
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(2023, 2, 29),
+            Err(CalendarError::InvalidDate {
+                year: 2023,
+                month: 2,
+                day: 29
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(2024, 4, 31),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 4,
+                day: 31
+            })
+        );
+        assert_eq!(
+            get_solar_term_name(2024, 1, u8::MAX),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 1,
+                day: u8::MAX
+            })
+        );
     }
 
     #[test]
     fn test_get_term_solar_date_boundary_and_invalid() {
         assert_eq!(
-            get_term_solar_date(1900, 1),
-            Some(Date {
+            get_term_solar_date(1900, SolarTerm::XiaoHan),
+            Ok(Date {
                 year: 1900,
                 month: 1,
                 day: 6
             })
         );
         assert_eq!(
-            get_term_solar_date(1900, 24),
-            Some(Date {
+            get_term_solar_date(1900, SolarTerm::DongZhi),
+            Ok(Date {
                 year: 1900,
                 month: 12,
                 day: 22
             })
         );
         assert_eq!(
-            get_term_solar_date(3000, 1),
-            Some(Date {
+            get_term_solar_date(3000, SolarTerm::XiaoHan),
+            Ok(Date {
                 year: 3000,
                 month: 1,
                 day: 6
             })
         );
         assert_eq!(
-            get_term_solar_date(3000, 24),
-            Some(Date {
+            get_term_solar_date(3000, SolarTerm::DongZhi),
+            Ok(Date {
                 year: 3000,
                 month: 12,
                 day: 22
             })
         );
 
-        assert_eq!(get_term_solar_date(2024, 0), None);
-        assert_eq!(get_term_solar_date(2024, 25), None);
-        assert_eq!(get_term_solar_date(2024, u8::MAX), None);
-        assert_eq!(get_term_solar_date(1899, 1), None);
-        assert_eq!(get_term_solar_date(3001, 1), None);
-        assert_eq!(get_term_solar_date(i32::MIN, 1), None);
-        assert_eq!(get_term_solar_date(i32::MAX, 24), None);
+        assert_eq!(
+            get_term_solar_date(1899, SolarTerm::XiaoHan),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_term_solar_date(3001, SolarTerm::XiaoHan),
+            Err(CalendarError::YearOutOfRange {
+                year: 3001,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_term_solar_date(i32::MIN, SolarTerm::XiaoHan),
+            Err(CalendarError::YearOutOfRange {
+                year: i64::from(i32::MIN),
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_term_solar_date(i32::MAX, SolarTerm::DongZhi),
+            Err(CalendarError::YearOutOfRange {
+                year: i64::from(i32::MAX),
+                min: 1900,
+                max: 3000
+            })
+        );
     }
 
     #[test]
     fn test_get_term_month_rules_2024() {
         // 小寒（2024-01-06）前后
-        assert_eq!(get_term_month(2024, 1, 1), Some(1));
-        assert_eq!(get_term_month(2024, 1, 5), Some(1));
-        assert_eq!(get_term_month(2024, 1, 6), Some(2));
+        assert_eq!(get_term_month(2024, 1, 1), Ok(EarthlyBranch::Zi));
+        assert_eq!(get_term_month(2024, 1, 5), Ok(EarthlyBranch::Zi));
+        assert_eq!(get_term_month(2024, 1, 6), Ok(EarthlyBranch::Chou));
         // 大寒（2024-01-20）是月中节气，不切换节气月
-        assert_eq!(get_term_month(2024, 1, 20), Some(2));
-        assert_eq!(get_term_month(2024, 1, 31), Some(2));
+        assert_eq!(get_term_month(2024, 1, 20), Ok(EarthlyBranch::Chou));
+        assert_eq!(get_term_month(2024, 1, 31), Ok(EarthlyBranch::Chou));
 
         // 立春（2024-02-04）前后
-        assert_eq!(get_term_month(2024, 2, 3), Some(2));
-        assert_eq!(get_term_month(2024, 2, 4), Some(3));
+        assert_eq!(get_term_month(2024, 2, 3), Ok(EarthlyBranch::Chou));
+        assert_eq!(get_term_month(2024, 2, 4), Ok(EarthlyBranch::Yin));
         // 雨水（2024-02-19）不切换节气月，闰年 2 月 29 日仍为寅月
-        assert_eq!(get_term_month(2024, 2, 19), Some(3));
-        assert_eq!(get_term_month(2024, 2, 29), Some(3));
+        assert_eq!(get_term_month(2024, 2, 19), Ok(EarthlyBranch::Yin));
+        assert_eq!(get_term_month(2024, 2, 29), Ok(EarthlyBranch::Yin));
 
         // 惊蛰（2024-03-05）前后
-        assert_eq!(get_term_month(2024, 3, 4), Some(3));
-        assert_eq!(get_term_month(2024, 3, 5), Some(4));
+        assert_eq!(get_term_month(2024, 3, 4), Ok(EarthlyBranch::Yin));
+        assert_eq!(get_term_month(2024, 3, 5), Ok(EarthlyBranch::Mao));
 
         // 大雪（2024-12-06）前后
-        assert_eq!(get_term_month(2024, 12, 5), Some(12));
-        assert_eq!(get_term_month(2024, 12, 6), Some(1));
-        assert_eq!(get_term_month(2024, 12, 31), Some(1));
+        assert_eq!(get_term_month(2024, 12, 5), Ok(EarthlyBranch::Hai));
+        assert_eq!(get_term_month(2024, 12, 6), Ok(EarthlyBranch::Zi));
+        assert_eq!(get_term_month(2024, 12, 31), Ok(EarthlyBranch::Zi));
     }
 
     #[test]
     fn test_get_term_month_invalid_input() {
         // 月份非法（月份 0 曾会触发 (month - 1) 下溢）
-        assert_eq!(get_term_month(2024, 0, 1), None);
-        assert_eq!(get_term_month(2024, 13, 1), None);
-        assert_eq!(get_term_month(2024, u8::MAX, 1), None);
+        assert_eq!(
+            get_term_month(2024, 0, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 0,
+                day: 1
+            })
+        );
+        assert_eq!(
+            get_term_month(2024, 13, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 13,
+                day: 1
+            })
+        );
+        assert_eq!(
+            get_term_month(2024, u8::MAX, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: u8::MAX,
+                day: 1
+            })
+        );
 
         // 日期非法
-        assert_eq!(get_term_month(2024, 2, 0), None);
-        assert_eq!(get_term_month(2024, 2, 30), None);
-        assert_eq!(get_term_month(2023, 2, 29), None);
-        assert_eq!(get_term_month(2024, 4, 31), None);
-        assert_eq!(get_term_month(2024, 1, u8::MAX), None);
+        assert_eq!(
+            get_term_month(2024, 2, 0),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 2,
+                day: 0
+            })
+        );
+        assert_eq!(
+            get_term_month(2024, 2, 30),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 2,
+                day: 30
+            })
+        );
+        assert_eq!(
+            get_term_month(2023, 2, 29),
+            Err(CalendarError::InvalidDate {
+                year: 2023,
+                month: 2,
+                day: 29
+            })
+        );
+        assert_eq!(
+            get_term_month(2024, 4, 31),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 4,
+                day: 31
+            })
+        );
+        assert_eq!(
+            get_term_month(2024, 1, u8::MAX),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 1,
+                day: u8::MAX
+            })
+        );
 
         // 年份越界
-        assert_eq!(get_term_month(1899, 1, 1), None);
-        assert_eq!(get_term_month(3001, 1, 1), None);
-        assert_eq!(get_term_month(i32::MIN, 1, 1), None);
-        assert_eq!(get_term_month(i32::MAX, 12, 31), None);
+        assert_eq!(
+            get_term_month(1899, 1, 1),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_term_month(3001, 1, 1),
+            Err(CalendarError::YearOutOfRange {
+                year: 3001,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_term_month(i32::MIN, 1, 1),
+            Err(CalendarError::YearOutOfRange {
+                year: i64::from(i32::MIN),
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_term_month(i32::MAX, 12, 31),
+            Err(CalendarError::YearOutOfRange {
+                year: i64::from(i32::MAX),
+                min: 1900,
+                max: 3000
+            })
+        );
+
+        // 年份范围先于日期合法性校验
+        assert_eq!(
+            get_term_month(0, 13, 32),
+            Err(CalendarError::YearOutOfRange {
+                year: 0,
+                min: 1900,
+                max: 3000
+            })
+        );
     }
 
     #[test]
@@ -1749,7 +2070,7 @@ mod tests {
                     (second_month, dates[3]),
                 ] {
                     assert!(
-                        (1..=days_in_solar_month(i32::from(year), month)).contains(&day),
+                        (1..=days_in_solar_month(year, month)).contains(&day),
                         "{} 年 {} 月的节气日期 {} 非法",
                         year,
                         month,
@@ -1768,33 +2089,31 @@ mod tests {
                     let expected = TERMS_NAME[segment * 4 + offset];
                     assert_eq!(
                         get_solar_term_name(year, month, day),
-                        Some(expected),
+                        Ok(Some(expected)),
                         "{} 年 {} 月 {} 日应返回节气 {}",
                         year,
                         month,
                         day,
                         expected
                     );
-                    let term_index = segment as u8 * 4 + offset as u8 + 1;
+                    let term = SolarTerm::from_index(segment as u8 * 4 + offset as u8 + 1)
+                        .expect("节气序号应在 1–24 内");
                     assert_eq!(
-                        get_term_solar_date(year, term_index),
-                        Some(Date {
-                            year: i32::from(year),
-                            month,
-                            day
-                        }),
+                        get_term_solar_date(year, term),
+                        Ok(Date { year, month, day }),
                         "{} 年第 {} 个节气日期不一致",
                         year,
-                        term_index
+                        term.as_index()
                     );
                 }
 
                 for (month, first_term_day) in [(first_month, dates[0]), (second_month, dates[2])] {
-                    let expected_month = month % 12 + 1;
-                    let last_day = days_in_solar_month(i32::from(year), month);
+                    let expected_month = EarthlyBranch::from_index(i32::from(month % 12));
+                    let previous_month = EarthlyBranch::from_index(i32::from(month - 1));
+                    let last_day = days_in_solar_month(year, month);
                     assert_eq!(
                         get_term_month(year, month, first_term_day),
-                        Some(expected_month),
+                        Ok(expected_month),
                         "{} 年 {} 月 {} 日节气月不一致",
                         year,
                         month,
@@ -1802,7 +2121,7 @@ mod tests {
                     );
                     assert_eq!(
                         get_term_month(year, month, last_day),
-                        Some(expected_month),
+                        Ok(expected_month),
                         "{} 年 {} 月 {} 日节气月不一致",
                         year,
                         month,
@@ -1811,7 +2130,7 @@ mod tests {
                     if first_term_day > 1 {
                         assert_eq!(
                             get_term_month(year, month, first_term_day - 1),
-                            Some(month),
+                            Ok(previous_month),
                             "{} 年 {} 月 {} 日节气月不一致",
                             year,
                             month,
@@ -1852,9 +2171,30 @@ mod tests {
             "dongzhi",
         ];
 
-        assert_eq!(SolarTerm::from_index(0), None);
-        assert_eq!(SolarTerm::from_index(25), None);
-        assert_eq!(SolarTerm::from_index(u8::MAX), None);
+        assert_eq!(
+            SolarTerm::from_index(0),
+            Err(CalendarError::IndexOutOfRange {
+                index: 0,
+                min: 1,
+                max: 24
+            })
+        );
+        assert_eq!(
+            SolarTerm::from_index(25),
+            Err(CalendarError::IndexOutOfRange {
+                index: 25,
+                min: 1,
+                max: 24
+            })
+        );
+        assert_eq!(
+            SolarTerm::from_index(u8::MAX),
+            Err(CalendarError::IndexOutOfRange {
+                index: i64::from(u8::MAX),
+                min: 1,
+                max: 24
+            })
+        );
 
         for term_index in 1..=24u8 {
             let term = SolarTerm::from_index(term_index).unwrap();
@@ -1866,21 +2206,52 @@ mod tests {
 
         for year in [1900, 2024, 3000] {
             for term_index in 1..=24u8 {
-                let date = get_term_solar_date(year, term_index).unwrap();
-                let solar_year = date.year;
                 let term = SolarTerm::from_index(term_index).unwrap();
-                assert_eq!(get_solar_term(solar_year, date.month, date.day), Some(term));
+                let date = get_term_solar_date(year, term).unwrap();
+                let solar_year = date.year;
+                assert_eq!(
+                    get_solar_term(solar_year, date.month, date.day),
+                    Ok(Some(term))
+                );
                 assert_eq!(
                     get_solar_term_name(solar_year, date.month, date.day),
-                    Some(term.as_chinese())
+                    Ok(Some(term.as_chinese()))
                 );
             }
         }
 
-        assert_eq!(get_solar_term(2024, 2, 5), None);
-        assert_eq!(get_solar_term(2024, 0, 1), None);
-        assert_eq!(get_solar_term(2024, 13, 1), None);
-        assert_eq!(get_solar_term(1899, 1, 6), None);
-        assert_eq!(get_solar_term(3001, 1, 6), None);
+        assert_eq!(get_solar_term(2024, 2, 5), Ok(None));
+        assert_eq!(
+            get_solar_term(2024, 0, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 0,
+                day: 1
+            })
+        );
+        assert_eq!(
+            get_solar_term(2024, 13, 1),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 13,
+                day: 1
+            })
+        );
+        assert_eq!(
+            get_solar_term(1899, 1, 6),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 3000
+            })
+        );
+        assert_eq!(
+            get_solar_term(3001, 1, 6),
+            Err(CalendarError::YearOutOfRange {
+                year: 3001,
+                min: 1900,
+                max: 3000
+            })
+        );
     }
 }

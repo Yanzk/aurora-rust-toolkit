@@ -16,7 +16,20 @@
 //!
 //! 公历转农历支持的输入范围为公历 1900-01-31（农历 1900 年正月初一）至
 //! 2100-12-31；农历转公历要求农历年份在 1900–2100 之间，且换算结果不能超出
-//! 2100-12-31。非法日期、早于基准日或超出支持范围的日期会返回 `None`。
+//! 2100-12-31。
+//!
+//! 所有可能失败的接口均返回 [`CalendarResult`]，错误类型为
+//! [`CalendarError`]：
+//!
+//! - 公历日期年、月、日不合法：年份为 0 返回 [`CalendarError::InvalidYear`]，
+//!   其余返回 [`CalendarError::InvalidDate`]；
+//! - 公历年份不在 1900–2100 或农历年份不在 1900–2100：
+//!   返回 [`CalendarError::YearOutOfRange`]；
+//! - 公历日期早于 1900-01-31，或农历换算结果晚于 2100-12-31：
+//!   返回 [`CalendarError::DateOutOfRange`]；
+//! - 农历月份、日号或闰月标记不存在：返回 [`CalendarError::InvalidLunarDate`]；
+//! - 农历月份、日号中文名称查询的参数越界：
+//!   返回 [`CalendarError::ValueOutOfRange`]。
 //!
 //! # 示例
 //!
@@ -24,15 +37,16 @@
 //! use aurora_toolkit_core::calendar::date::Date;
 //! use aurora_toolkit_core::calendar::lunar_calendar::{solar_to_lunar, LunarDate};
 //!
-//! let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 });
+//! let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 }).unwrap();
 //! assert_eq!(
 //!     lunar,
-//!     Some(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false })
+//!     LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false }
 //! );
 //! ```
 
 use super::civil::{civil_from_days, days_from_civil, days_in_solar_month};
 use super::date::Date;
+use super::error::{CalendarError, CalendarResult};
 use std::fmt::{Display, Formatter};
 
 /// 农历（阴历）日期。
@@ -67,48 +81,68 @@ impl LunarDate {
     /// 返回农历月份的中文名称。
     ///
     /// 调用 [`lunar_month_cn_name`] 获取月份名称；若 `is_leap_month` 为 `true`，
-    /// 会在名称前加上“闰”字。`month` 不在 1–12 范围内时返回 `None`。
+    /// 会在名称前加上“闰”字。`month` 不在 1–12 范围内时返回
+    /// [`CalendarError::ValueOutOfRange`]（`name` 为 `"lunar month"`）。
     ///
     /// # 示例
     ///
     /// ```
+    /// use aurora_toolkit_core::calendar::CalendarError;
     /// use aurora_toolkit_core::calendar::lunar_calendar::LunarDate;
     ///
     /// let normal = LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false };
-    /// assert_eq!(normal.as_month_chinese().as_deref(), Some("正月"));
+    /// assert_eq!(normal.as_month_chinese().unwrap(), "正月");
     ///
     /// let leap = LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true };
-    /// assert_eq!(leap.as_month_chinese().as_deref(), Some("闰二月"));
+    /// assert_eq!(leap.as_month_chinese().unwrap(), "闰二月");
     ///
     /// let invalid = LunarDate { year: 2024, month: 13, day: 1, is_leap_month: false };
-    /// assert_eq!(invalid.as_month_chinese(), None);
+    /// assert_eq!(
+    ///     invalid.as_month_chinese(),
+    ///     Err(CalendarError::ValueOutOfRange {
+    ///         name: "lunar month",
+    ///         value: 13,
+    ///         min: 1,
+    ///         max: 12,
+    ///     })
+    /// );
     /// ```
-    pub fn as_month_chinese(&self) -> Option<String> {
+    pub fn as_month_chinese(&self) -> CalendarResult<String> {
         let name = lunar_month_cn_name(self.month)?;
         if self.is_leap_month {
-            Some(format!("闰{name}"))
+            Ok(format!("闰{name}"))
         } else {
-            Some(name)
+            Ok(name)
         }
     }
 
     /// 返回农历日期的中文名称。
     ///
     /// 调用 [`lunar_day_cn_name`] 将 `day` 转为“初一”“初二”……“三十”；
-    /// `day` 不在 1–30 范围内时返回 `None`。
+    /// `day` 不在 1–30 范围内时返回 [`CalendarError::ValueOutOfRange`]
+    /// （`name` 为 `"lunar day"`）。
     ///
     /// # 示例
     ///
     /// ```
+    /// use aurora_toolkit_core::calendar::CalendarError;
     /// use aurora_toolkit_core::calendar::lunar_calendar::LunarDate;
     ///
     /// let date = LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false };
-    /// assert_eq!(date.as_day_chinese().as_deref(), Some("初一"));
+    /// assert_eq!(date.as_day_chinese().unwrap(), "初一");
     ///
     /// let invalid = LunarDate { year: 2024, month: 1, day: 31, is_leap_month: false };
-    /// assert_eq!(invalid.as_day_chinese(), None);
+    /// assert_eq!(
+    ///     invalid.as_day_chinese(),
+    ///     Err(CalendarError::ValueOutOfRange {
+    ///         name: "lunar day",
+    ///         value: 31,
+    ///         min: 1,
+    ///         max: 30,
+    ///     })
+    /// );
     /// ```
-    pub fn as_day_chinese(&self) -> Option<String> {
+    pub fn as_day_chinese(&self) -> CalendarResult<String> {
         lunar_day_cn_name(self.day)
     }
 }
@@ -133,10 +167,10 @@ impl Display for LunarDate {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         let month = self
             .as_month_chinese()
-            .unwrap_or_else(|| format!("{}月", self.month));
+            .unwrap_or_else(|_| format!("{}月", self.month));
         let day = self
             .as_day_chinese()
-            .unwrap_or_else(|| format!("{}日", self.day));
+            .unwrap_or_else(|_| format!("{}日", self.day));
         write!(formatter, "{}年{}{}", self.year, month, day)
     }
 }
@@ -315,24 +349,64 @@ fn lunar_days_in_year(lunar_year: i32) -> u32 {
 ///
 /// # 返回值
 ///
-/// - `Some(LunarDate)`：转换成功；
-/// - `None`：公历日期非法、早于基准日或超出农历表范围。
+/// - `Ok(LunarDate)`：转换成功；
+/// - `Err(CalendarError::InvalidYear)`：公历年份为 0；
+/// - `Err(CalendarError::InvalidDate)`：公历月、日不合法；
+/// - `Err(CalendarError::YearOutOfRange)`：公历年份不在 1900–2100 范围内；
+/// - `Err(CalendarError::DateOutOfRange)`：公历日期早于 1900-01-31；
+/// - `Err(CalendarError::DataError)`：内部日偏移计算异常。
 ///
 /// # 示例
 ///
 /// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
 /// use aurora_toolkit_core::calendar::date::Date;
 /// use aurora_toolkit_core::calendar::lunar_calendar::{solar_to_lunar, LunarDate};
 ///
-/// let lunar = solar_to_lunar(Date { year: 2021, month: 12, day: 1 });
+/// let lunar = solar_to_lunar(Date { year: 2021, month: 12, day: 1 }).unwrap();
 /// assert_eq!(
 ///     lunar,
-///     Some(LunarDate { year: 2021, month: 10, day: 27, is_leap_month: false })
+///     LunarDate { year: 2021, month: 10, day: 27, is_leap_month: false }
+/// );
+///
+/// let error = solar_to_lunar(Date { year: 2024, month: 1, day: 32 }).unwrap_err();
+/// assert_eq!(
+///     error,
+///     CalendarError::InvalidDate { year: 2024, month: 1, day: 32 }
 /// );
 /// ```
-pub fn solar_to_lunar(solar: Date) -> Option<LunarDate> {
+pub fn solar_to_lunar(solar: Date) -> CalendarResult<LunarDate> {
+    // 0. 先校验公历日期本身：年份 0 非法，其余按公历规则校验月、日
+    if solar.year == 0 {
+        return Err(CalendarError::InvalidYear { year: 0 });
+    }
+    if !solar.is_valid() {
+        return Err(CalendarError::InvalidDate {
+            year: solar.year,
+            month: solar.month,
+            day: solar.day,
+        });
+    }
+    if solar.year < YEAR_START || solar.year > YEAR_END {
+        return Err(CalendarError::YearOutOfRange {
+            year: i64::from(solar.year),
+            min: i64::from(YEAR_START),
+            max: i64::from(YEAR_END),
+        });
+    }
+    // 年份已确定在 1900–2100 内，此时早于 1900-01-31 的只可能是 1900 年 1 月
+    if (solar.year, solar.month, solar.day) < (YEAR_START, 1u8, 31u8) {
+        return Err(CalendarError::DateOutOfRange {
+            year: solar.year,
+            month: solar.month,
+            day: solar.day,
+        });
+    }
+
     // 1. 先把公历日期换算成相对基准日的天数偏移（1-based）
-    let mut off_set = solar_day_offset(solar)?;
+    let mut off_set = solar_day_offset(solar).ok_or(CalendarError::DataError {
+        context: "lunar calendar solar offset",
+    })?;
     let mut lunar_year = YEAR_START;
     // 2. 逐年减去农历年的总天数，定位目标日期所属的农历年
     for year in YEAR_START..=YEAR_END {
@@ -388,7 +462,7 @@ pub fn solar_to_lunar(solar: Date) -> Option<LunarDate> {
         day: off_set as u8,
         is_leap_month: is_leap,
     };
-    Some(x)
+    Ok(x)
 }
 
 /// 计算农历日期相对基准日 1900-01-30 的天数偏移。
@@ -455,85 +529,146 @@ fn lunar_day_offset(lunar: LunarDate) -> Option<u32> {
 ///
 /// # 返回值
 ///
-/// - `Some(Date)`：转换成功；
-/// - `None`：农历日期非法，或者换算结果超出公历支持范围。
+/// - `Ok(Date)`：转换成功；
+/// - `Err(CalendarError::YearOutOfRange)`：农历年份不在 1900–2100 范围内；
+/// - `Err(CalendarError::InvalidLunarDate)`：农历月、日或闰月标记不对应
+///   真实存在的农历日期；
+/// - `Err(CalendarError::DateOutOfRange)`：换算出的公历日期晚于 2100-12-31，
+///   错误字段为换算所得的 `(year, month, day)`；
+/// - `Err(CalendarError::DataError)`：内部日期换算异常。
 ///
 /// # 示例
 ///
 /// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
 /// use aurora_toolkit_core::calendar::date::Date;
 /// use aurora_toolkit_core::calendar::lunar_calendar::{lunar_to_solar, LunarDate};
 ///
-/// let solar = lunar_to_solar(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false });
+/// let solar = lunar_to_solar(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false }).unwrap();
 /// assert_eq!(
 ///     solar,
-///     Some(Date { year: 2024, month: 2, day: 10 })
+///     Date { year: 2024, month: 2, day: 10 }
 /// );
 ///
 /// // 闰月日期也可以往返转换
-/// let solar = lunar_to_solar(LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true });
+/// let solar = lunar_to_solar(LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true }).unwrap();
 /// assert_eq!(
 ///     solar,
-///     Some(Date { year: 2023, month: 3, day: 22 })
+///     Date { year: 2023, month: 3, day: 22 }
+/// );
+///
+/// // 不存在的农历日期返回错误
+/// let error = lunar_to_solar(LunarDate { year: 2024, month: 1, day: 30, is_leap_month: false }).unwrap_err();
+/// assert_eq!(
+///     error,
+///     CalendarError::InvalidLunarDate { year: 2024, month: 1, day: 30, is_leap_month: false }
 /// );
 /// ```
-pub fn lunar_to_solar(lunar: LunarDate) -> Option<Date> {
-    let off_set = lunar_day_offset(lunar)?;
+pub fn lunar_to_solar(lunar: LunarDate) -> CalendarResult<Date> {
+    if lunar.year < YEAR_START || lunar.year > YEAR_END {
+        return Err(CalendarError::YearOutOfRange {
+            year: i64::from(lunar.year),
+            min: i64::from(YEAR_START),
+            max: i64::from(YEAR_END),
+        });
+    }
+
+    let off_set = lunar_day_offset(lunar).ok_or(CalendarError::InvalidLunarDate {
+        year: lunar.year,
+        month: lunar.month,
+        day: lunar.day,
+        is_leap_month: lunar.is_leap_month,
+    })?;
     let base_days = days_from_civil(BASE_DATE.year, BASE_DATE.month as u32, BASE_DATE.day as u32);
 
-    let (year, month, day) = civil_from_days(base_days + off_set as i64)?;
-    let solar = Date { year, month, day };
+    let (year, month, day) =
+        civil_from_days(base_days + off_set as i64).ok_or(CalendarError::DataError {
+            context: "lunar calendar conversion",
+        })?;
+    if (year, month, day) > (YEAR_END, 12u8, 31u8) {
+        return Err(CalendarError::DateOutOfRange { year, month, day });
+    }
 
-    is_valid_solar(solar).then_some(solar)
+    Ok(Date { year, month, day })
 }
 
 /// 将农历日期（1–30）转换为中文名称。
 ///
-/// 返回“初一”“初二”……“初十”……“二十”……“三十”；日期不在 1–30 范围内时返回 `None`。
+/// 返回“初一”“初二”……“初十”……“二十”……“三十”；日期不在 1–30 范围内时
+/// 返回 [`CalendarError::ValueOutOfRange`]（`name` 为 `"lunar day"`）。
 ///
 /// # 示例
 ///
 /// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
 /// use aurora_toolkit_core::calendar::lunar_calendar::lunar_day_cn_name;
 ///
-/// assert_eq!(lunar_day_cn_name(1).as_deref(), Some("初一"));
-/// assert_eq!(lunar_day_cn_name(15).as_deref(), Some("十五"));
-/// assert_eq!(lunar_day_cn_name(20).as_deref(), Some("二十"));
-/// assert_eq!(lunar_day_cn_name(0), None);
+/// assert_eq!(lunar_day_cn_name(1).unwrap(), "初一");
+/// assert_eq!(lunar_day_cn_name(15).unwrap(), "十五");
+/// assert_eq!(lunar_day_cn_name(20).unwrap(), "二十");
+/// assert_eq!(
+///     lunar_day_cn_name(0),
+///     Err(CalendarError::ValueOutOfRange {
+///         name: "lunar day",
+///         value: 0,
+///         min: 1,
+///         max: 30,
+///     })
+/// );
 /// ```
-pub fn lunar_day_cn_name(day: u8) -> Option<String> {
+pub fn lunar_day_cn_name(day: u8) -> CalendarResult<String> {
     match day {
-        10 => Some("初十".to_string()),
-        20 => Some("二十".to_string()),
-        30 => Some("三十".to_string()),
-        1..=29 => Some(format!(
+        10 => Ok("初十".to_string()),
+        20 => Ok("二十".to_string()),
+        30 => Ok("三十".to_string()),
+        1..=29 => Ok(format!(
             "{}{}",
             DAY_CN_FIRST[(day / 10) as usize],
             DAY_CN_LAST[(day % 10) as usize]
         )),
-        _ => None,
+        _ => Err(CalendarError::ValueOutOfRange {
+            name: "lunar day",
+            value: i64::from(day),
+            min: 1,
+            max: 30,
+        }),
     }
 }
 
 /// 将农历月份（1–12）转换为中文名称。
 ///
-/// 返回“正月”“二月”……“十二月”；月份不在 1–12 范围内时返回 `None`。
+/// 返回“正月”“二月”……“十二月”；月份不在 1–12 范围内时返回
+/// [`CalendarError::ValueOutOfRange`]（`name` 为 `"lunar month"`）。
 /// 本函数只返回常规月份名称，不包含闰月前缀；闰月可结合
 /// [`LunarDate::is_leap_month`] 自行添加“闰”字。
 ///
 /// # 示例
 ///
 /// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
 /// use aurora_toolkit_core::calendar::lunar_calendar::lunar_month_cn_name;
 ///
-/// assert_eq!(lunar_month_cn_name(1).as_deref(), Some("正月"));
-/// assert_eq!(lunar_month_cn_name(12).as_deref(), Some("十二月"));
-/// assert_eq!(lunar_month_cn_name(13), None);
+/// assert_eq!(lunar_month_cn_name(1).unwrap(), "正月");
+/// assert_eq!(lunar_month_cn_name(12).unwrap(), "十二月");
+/// assert_eq!(
+///     lunar_month_cn_name(13),
+///     Err(CalendarError::ValueOutOfRange {
+///         name: "lunar month",
+///         value: 13,
+///         min: 1,
+///         max: 12,
+///     })
+/// );
 /// ```
-pub fn lunar_month_cn_name(month: u8) -> Option<String> {
+pub fn lunar_month_cn_name(month: u8) -> CalendarResult<String> {
     match month {
-        1..=12 => Some(MONTH_CN[month as usize - 1].to_string()),
-        _ => None,
+        1..=12 => Ok(MONTH_CN[month as usize - 1].to_string()),
+        _ => Err(CalendarError::ValueOutOfRange {
+            name: "lunar month",
+            value: i64::from(month),
+            min: 1,
+            max: 12,
+        }),
     }
 }
 
@@ -547,13 +682,13 @@ pub fn lunar_month_cn_name(month: u8) -> Option<String> {
 /// ```
 /// use aurora_toolkit_core::calendar::lunar_calendar::lunar_year_animal;
 ///
-/// assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
-/// assert_eq!(lunar_year_animal(1984).as_deref(), Some("鼠"));
+/// assert_eq!(lunar_year_animal(2024), "龙");
+/// assert_eq!(lunar_year_animal(1984), "鼠");
 /// ```
-pub fn lunar_year_animal(year: i32) -> Option<String> {
+pub fn lunar_year_animal(year: i32) -> &'static str {
     // 使用 i64 计算，避免 i32::MIN - 4 溢出
     let idx = (i64::from(year) - 4).rem_euclid(12) as usize;
-    Some(ANIMALS[idx].to_string())
+    ANIMALS[idx]
 }
 
 #[cfg(test)]
@@ -604,25 +739,20 @@ mod tests {
     }
 
     fn assert_solar_to_lunar(solar_date: Date, expected: LunarDate) {
+        let actual = solar_to_lunar(solar_date).unwrap();
         assert_eq!(
-            solar_to_lunar(solar_date),
-            Some(expected),
+            actual, expected,
             "{:04}-{:02}-{:02} 转换结果不符合预期",
-            solar_date.year,
-            solar_date.month,
-            solar_date.day
+            solar_date.year, solar_date.month, solar_date.day
         );
     }
 
     fn assert_lunar_to_solar(lunar_date: LunarDate, expected: Date) {
+        let actual = lunar_to_solar(lunar_date).unwrap();
         assert_eq!(
-            lunar_to_solar(lunar_date),
-            Some(expected),
+            actual, expected,
             "{:04}-{:02}-{:02}（闰月: {}）转换结果不符合预期",
-            lunar_date.year,
-            lunar_date.month,
-            lunar_date.day,
-            lunar_date.is_leap_month
+            lunar_date.year, lunar_date.month, lunar_date.day, lunar_date.is_leap_month
         );
     }
 
@@ -787,32 +917,94 @@ mod tests {
 
     #[test]
     fn test_solar_to_lunar_base_date_boundary() {
-        // 1900-01-30 早于农历 1900 年正月初一（公历 1900-01-31），必须返回 None
-        assert_eq!(solar_to_lunar(solar(1900, 1, 30)), None);
+        // 1900-01-30 早于农历 1900 年正月初一（公历 1900-01-31），返回日期越界
+        assert_eq!(
+            solar_to_lunar(solar(1900, 1, 30)),
+            Err(CalendarError::DateOutOfRange {
+                year: 1900,
+                month: 1,
+                day: 30,
+            })
+        );
         assert_solar_to_lunar(solar(1900, 1, 31), lunar(1900, 1, 1, false));
     }
 
     #[test]
     fn test_solar_to_lunar_invalid_input() {
         // 年份越界
-        assert_eq!(solar_to_lunar(solar(1899, 12, 31)), None);
-        assert_eq!(solar_to_lunar(solar(2101, 1, 1)), None);
+        assert_eq!(
+            solar_to_lunar(solar(1899, 12, 31)),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 2100,
+            })
+        );
+        assert_eq!(
+            solar_to_lunar(solar(2101, 1, 1)),
+            Err(CalendarError::YearOutOfRange {
+                year: 2101,
+                min: 1900,
+                max: 2100,
+            })
+        );
+
+        // 年份 0 非法
+        assert_eq!(
+            solar_to_lunar(solar(0, 1, 1)),
+            Err(CalendarError::InvalidYear { year: 0 })
+        );
 
         // 月份越界
-        assert_eq!(solar_to_lunar(solar(2024, 0, 1)), None);
-        assert_eq!(solar_to_lunar(solar(2024, 13, 1)), None);
+        assert_eq!(
+            solar_to_lunar(solar(2024, 0, 1)),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 0,
+                day: 1,
+            })
+        );
+        assert_eq!(
+            solar_to_lunar(solar(2024, 13, 1)),
+            Err(CalendarError::InvalidDate {
+                year: 2024,
+                month: 13,
+                day: 1,
+            })
+        );
 
         // 日期越界
-        assert_eq!(solar_to_lunar(solar(2024, 1, 0)), None);
-        assert_eq!(solar_to_lunar(solar(2024, 1, 32)), None);
-        assert_eq!(solar_to_lunar(solar(2023, 2, 29)), None);
-        assert_eq!(solar_to_lunar(solar(1900, 2, 29)), None);
-        assert_eq!(solar_to_lunar(solar(2100, 2, 29)), None);
-        assert_eq!(solar_to_lunar(solar(2024, 4, 31)), None);
+        for (year, month, day) in [
+            (2024, 1, 0),
+            (2024, 1, 32),
+            (2023, 2, 29),
+            (1900, 2, 29),
+            (2100, 2, 29),
+            (2024, 4, 31),
+        ] {
+            assert_eq!(
+                solar_to_lunar(solar(year, month, day)),
+                Err(CalendarError::InvalidDate { year, month, day })
+            );
+        }
 
         // 在农历数据表覆盖范围之前
-        assert_eq!(solar_to_lunar(solar(1900, 1, 1)), None);
-        assert_eq!(solar_to_lunar(solar(1900, 1, 29)), None);
+        assert_eq!(
+            solar_to_lunar(solar(1900, 1, 1)),
+            Err(CalendarError::DateOutOfRange {
+                year: 1900,
+                month: 1,
+                day: 1,
+            })
+        );
+        assert_eq!(
+            solar_to_lunar(solar(1900, 1, 29)),
+            Err(CalendarError::DateOutOfRange {
+                year: 1900,
+                month: 1,
+                day: 29,
+            })
+        );
     }
 
     #[test]
@@ -825,17 +1017,19 @@ mod tests {
                     if (year, month, day) < (1900, 1, 31) {
                         continue;
                     }
-                    let result = solar_to_lunar(solar(year, month, day))
-                        .unwrap_or_else(|| panic!("{year:04}-{month:02}-{day:02} 应能转换"));
+                    let result = solar_to_lunar(solar(year, month, day)).unwrap_or_else(|error| {
+                        panic!("{year:04}-{month:02}-{day:02} 应能转换: {error}")
+                    });
                     // 公历 year 年对应的农历年份只能是 year（春节后）或 year - 1（春节前）
                     assert!(
-                        (i32::from(result.year) == year || i32::from(result.year) == year - 1)
+                        (result.year == year || result.year == year - 1)
                             && (1..=12).contains(&result.month)
                             && (1..=30).contains(&result.day),
                         "{year:04}-{month:02}-{day:02} 的转换结果非法: {result:?}"
                     );
-                    let round_trip = lunar_to_solar(result)
-                        .unwrap_or_else(|| panic!("{year:04}-{month:02}-{day:02} 无法转换回公历"));
+                    let round_trip = lunar_to_solar(result).unwrap_or_else(|error| {
+                        panic!("{year:04}-{month:02}-{day:02} 无法转换回公历: {error}")
+                    });
                     assert_eq!(
                         round_trip,
                         solar(year, month, day),
@@ -941,25 +1135,94 @@ mod tests {
     #[test]
     fn test_lunar_to_solar_invalid_input() {
         // 年份越界
-        assert_eq!(lunar_to_solar(lunar(1899, 1, 1, false)), None);
-        assert_eq!(lunar_to_solar(lunar(2101, 1, 1, false)), None);
+        assert_eq!(
+            lunar_to_solar(lunar(1899, 1, 1, false)),
+            Err(CalendarError::YearOutOfRange {
+                year: 1899,
+                min: 1900,
+                max: 2100,
+            })
+        );
+        assert_eq!(
+            lunar_to_solar(lunar(2101, 1, 1, false)),
+            Err(CalendarError::YearOutOfRange {
+                year: 2101,
+                min: 1900,
+                max: 2100,
+            })
+        );
 
         // 月份越界
-        assert_eq!(lunar_to_solar(lunar(2024, 0, 1, false)), None);
-        assert_eq!(lunar_to_solar(lunar(2024, 13, 1, false)), None);
+        assert_eq!(
+            lunar_to_solar(lunar(2024, 0, 1, false)),
+            Err(CalendarError::InvalidLunarDate {
+                year: 2024,
+                month: 0,
+                day: 1,
+                is_leap_month: false,
+            })
+        );
+        assert_eq!(
+            lunar_to_solar(lunar(2024, 13, 1, false)),
+            Err(CalendarError::InvalidLunarDate {
+                year: 2024,
+                month: 13,
+                day: 1,
+                is_leap_month: false,
+            })
+        );
 
         // 日期越界
-        assert_eq!(lunar_to_solar(lunar(2024, 1, 0, false)), None);
-        assert_eq!(lunar_to_solar(lunar(2024, 1, 30, false)), None);
-        assert_eq!(lunar_to_solar(lunar(2023, 2, 30, true)), None);
+        assert_eq!(
+            lunar_to_solar(lunar(2024, 1, 0, false)),
+            Err(CalendarError::InvalidLunarDate {
+                year: 2024,
+                month: 1,
+                day: 0,
+                is_leap_month: false,
+            })
+        );
+        assert_eq!(
+            lunar_to_solar(lunar(2024, 1, 30, false)),
+            Err(CalendarError::InvalidLunarDate {
+                year: 2024,
+                month: 1,
+                day: 30,
+                is_leap_month: false,
+            })
+        );
+        assert_eq!(
+            lunar_to_solar(lunar(2023, 2, 30, true)),
+            Err(CalendarError::InvalidLunarDate {
+                year: 2023,
+                month: 2,
+                day: 30,
+                is_leap_month: true,
+            })
+        );
 
         // 闰月标记与年份不匹配
-        assert_eq!(lunar_to_solar(lunar(2024, 1, 1, true)), None);
-        assert_eq!(lunar_to_solar(lunar(2023, 3, 1, true)), None);
-        assert_eq!(lunar_to_solar(lunar(2020, 5, 1, true)), None);
+        for (year, month, day) in [(2024, 1, 1), (2023, 3, 1), (2020, 5, 1)] {
+            assert_eq!(
+                lunar_to_solar(lunar(year, month, day, true)),
+                Err(CalendarError::InvalidLunarDate {
+                    year,
+                    month,
+                    day,
+                    is_leap_month: true,
+                })
+            );
+        }
 
         // 换算结果超出公历 2100-12-31
-        assert_eq!(lunar_to_solar(lunar(2100, 12, 2, false)), None);
+        assert_eq!(
+            lunar_to_solar(lunar(2100, 12, 2, false)),
+            Err(CalendarError::DateOutOfRange {
+                year: 2101,
+                month: 1,
+                day: 1,
+            })
+        );
     }
 
     #[test]
@@ -971,15 +1234,23 @@ mod tests {
         ];
         for day in 1..=30 {
             assert_eq!(
-                lunar_day_cn_name(day).as_deref(),
-                Some(expected[(day - 1) as usize]),
+                lunar_day_cn_name(day).unwrap(),
+                expected[(day - 1) as usize],
                 "农历日期 {} 的中文名称不符合预期",
                 day
             );
         }
-        assert_eq!(lunar_day_cn_name(0), None);
-        assert_eq!(lunar_day_cn_name(31), None);
-        assert_eq!(lunar_day_cn_name(u8::MAX), None);
+        for day in [0, 31, u8::MAX] {
+            assert_eq!(
+                lunar_day_cn_name(day),
+                Err(CalendarError::ValueOutOfRange {
+                    name: "lunar day",
+                    value: i64::from(day),
+                    min: 1,
+                    max: 30,
+                })
+            );
+        }
     }
 
     #[test]
@@ -1000,15 +1271,23 @@ mod tests {
         ];
         for month in 1..=12 {
             assert_eq!(
-                lunar_month_cn_name(month).as_deref(),
-                Some(expected[(month - 1) as usize]),
+                lunar_month_cn_name(month).unwrap(),
+                expected[(month - 1) as usize],
                 "农历月份 {} 的中文名称不符合预期",
                 month
             );
         }
-        assert_eq!(lunar_month_cn_name(0), None);
-        assert_eq!(lunar_month_cn_name(13), None);
-        assert_eq!(lunar_month_cn_name(u8::MAX), None);
+        for month in [0, 13, u8::MAX] {
+            assert_eq!(
+                lunar_month_cn_name(month),
+                Err(CalendarError::ValueOutOfRange {
+                    name: "lunar month",
+                    value: i64::from(month),
+                    min: 1,
+                    max: 12,
+                })
+            );
+        }
     }
 
     #[test]
@@ -1038,8 +1317,8 @@ mod tests {
                 is_leap_month: true,
             }
             .as_month_chinese()
-            .as_deref(),
-            Some("闰二月")
+            .unwrap(),
+            "闰二月"
         );
         for month in [0, 13, u8::MAX] {
             let date = LunarDate {
@@ -1048,14 +1327,20 @@ mod tests {
                 day: 1,
                 is_leap_month: false,
             };
-            assert_eq!(date.as_month_chinese(), None);
+            let expected_error = Err(CalendarError::ValueOutOfRange {
+                name: "lunar month",
+                value: i64::from(month),
+                min: 1,
+                max: 12,
+            });
+            assert_eq!(date.as_month_chinese(), expected_error);
             assert_eq!(
                 LunarDate {
                     is_leap_month: true,
                     ..date
                 }
                 .as_month_chinese(),
-                None
+                expected_error
             );
         }
     }
@@ -1075,10 +1360,7 @@ mod tests {
                 is_leap_month: false,
             };
             assert_eq!(date.as_day_chinese(), lunar_day_cn_name(day));
-            assert_eq!(
-                date.as_day_chinese().as_deref(),
-                Some(expected[(day - 1) as usize])
-            );
+            assert_eq!(date.as_day_chinese().unwrap(), expected[(day - 1) as usize]);
         }
         for day in [0, 31, u8::MAX] {
             let date = LunarDate {
@@ -1087,7 +1369,15 @@ mod tests {
                 day,
                 is_leap_month: false,
             };
-            assert_eq!(date.as_day_chinese(), None);
+            assert_eq!(
+                date.as_day_chinese(),
+                Err(CalendarError::ValueOutOfRange {
+                    name: "lunar day",
+                    value: i64::from(day),
+                    min: 1,
+                    max: 30,
+                })
+            );
         }
     }
 
@@ -1098,15 +1388,15 @@ mod tests {
         ];
         for year in 1984..=1995 {
             assert_eq!(
-                lunar_year_animal(year).as_deref(),
-                Some(expected[(year - 1984) as usize]),
+                lunar_year_animal(year),
+                expected[(year - 1984) as usize],
                 "年份 {} 的生肖不符合预期",
                 year
             );
         }
-        assert_eq!(lunar_year_animal(1900).as_deref(), Some("鼠"));
-        assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
-        assert_eq!(lunar_year_animal(i32::MIN).as_deref(), Some("鼠"));
-        assert_eq!(lunar_year_animal(i32::MAX).as_deref(), Some("兔"));
+        assert_eq!(lunar_year_animal(1900), "鼠");
+        assert_eq!(lunar_year_animal(2024), "龙");
+        assert_eq!(lunar_year_animal(i32::MIN), "鼠");
+        assert_eq!(lunar_year_animal(i32::MAX), "兔");
     }
 }

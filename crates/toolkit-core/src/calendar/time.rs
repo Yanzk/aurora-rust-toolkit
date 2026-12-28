@@ -7,8 +7,10 @@
 //!
 //! 本类型只表示一天内的位置，不处理闰秒、时区、夏令时或跨午夜的时间差。
 //! [`Time::parse_iso`] 与 [`Time::format_iso`] 使用统一的 ISO 8601 扩展格式
-//! `HH:MM:SS.mmm`，解析错误为 [`IsoError`]。
+//! `HH:MM:SS.mmm`，解析错误为 [`IsoError`]，其余可能失败的构造、格式化与
+//! 换算返回 [`CalendarError`]。
 
+use super::error::{CalendarError, CalendarResult};
 use crate::calendar::iso::{self, IsoError};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -35,7 +37,7 @@ const MILLIS_PER_DAY: u32 = 24 * MILLIS_PER_HOUR;
 ///
 /// let time = Time { hour: 9, minute: 30, second: 15, millisecond: 250 };
 /// assert!(time.is_valid());
-/// assert_eq!(time.millis_of_day(), Some(34_215_250));
+/// assert_eq!(time.millis_of_day().unwrap(), 34_215_250);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Time {
@@ -77,6 +79,16 @@ impl Time {
     /// ```
     pub const fn is_valid(self) -> bool {
         self.hour < 24 && self.minute < 60 && self.second < 60 && self.millisecond < 1_000
+    }
+
+    /// 用当前字段构造 [`CalendarError::InvalidTime`]。
+    fn invalid_time_error(self) -> CalendarError {
+        CalendarError::InvalidTime {
+            hour: self.hour,
+            minute: self.minute,
+            second: self.second,
+            millisecond: self.millisecond,
+        }
     }
 
     /// 解析 ISO 8601 扩展格式的时刻字符串 `HH:MM:SS` 或 `HH:MM:SS.mmm`。
@@ -130,26 +142,40 @@ impl Time {
     ///
     /// 小时、分钟、秒固定两位，毫秒固定三位并以 `.` 分隔；毫秒为 0 时也保留
     /// `.000`，因此输出长度恒为 12 个 ASCII 字符。结果只表示一天内的民用时刻，
-    /// 不包含日期、时区偏移或 `Z` 后缀，不表示绝对时刻。字段非法时返回 `None`。
+    /// 不包含日期、时区偏移或 `Z` 后缀，不表示绝对时刻。字段非法时返回
+    /// [`CalendarError::InvalidTime`]，错误中携带当前时刻的四个字段。
     ///
     /// # 示例
     ///
     /// ```
-    /// use aurora_toolkit_core::calendar::time::Time;
+    /// use aurora_toolkit_core::calendar::{time::Time, CalendarError};
     ///
     /// let time = Time::from_hms_millis(9, 5, 7, 8).unwrap();
-    /// assert_eq!(time.format_iso().as_deref(), Some("09:05:07.008"));
+    /// assert_eq!(time.format_iso().unwrap(), "09:05:07.008");
     /// assert_eq!(
-    ///     Time::from_hms(23, 59, 59).unwrap().format_iso().as_deref(),
-    ///     Some("23:59:59.000")
+    ///     Time::from_hms(23, 59, 59).unwrap().format_iso().unwrap(),
+    ///     "23:59:59.000"
     /// );
+    /// let invalid = Time { hour: 24, minute: 0, second: 0, millisecond: 0 };
+    /// assert!(matches!(
+    ///     invalid.format_iso(),
+    ///     Err(CalendarError::InvalidTime { hour: 24, .. })
+    /// ));
     /// ```
-    pub fn format_iso(self) -> Option<String> {
-        self.is_valid()
-            .then(|| iso::format_time(self.hour, self.minute, self.second, self.millisecond))
+    pub fn format_iso(self) -> CalendarResult<String> {
+        if !self.is_valid() {
+            return Err(self.invalid_time_error());
+        }
+        Ok(iso::format_time(
+            self.hour,
+            self.minute,
+            self.second,
+            self.millisecond,
+        ))
     }
 
-    /// 用给定的时、分、秒、毫秒构造时刻；任一字段越界时返回 `None`。
+    /// 用给定的时、分、秒、毫秒构造时刻；任一字段越界时返回
+    /// [`CalendarError::InvalidTime`]，错误中携带传入的四个字段。
     ///
     /// # 示例
     ///
@@ -157,27 +183,37 @@ impl Time {
     /// use aurora_toolkit_core::calendar::time::Time;
     ///
     /// assert_eq!(
-    ///     Time::from_hms_millis(23, 59, 59, 999),
-    ///     Some(Time {
+    ///     Time::from_hms_millis(23, 59, 59, 999).unwrap(),
+    ///     Time {
     ///         hour: 23,
     ///         minute: 59,
     ///         second: 59,
     ///         millisecond: 999,
-    ///     })
+    ///     }
     /// );
-    /// assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
+    /// assert!(Time::from_hms_millis(24, 0, 0, 0).is_err());
     /// ```
-    pub fn from_hms_millis(hour: u8, minute: u8, second: u8, millisecond: u16) -> Option<Self> {
+    pub fn from_hms_millis(
+        hour: u8,
+        minute: u8,
+        second: u8,
+        millisecond: u16,
+    ) -> CalendarResult<Self> {
         let time = Self {
             hour,
             minute,
             second,
             millisecond,
         };
-        time.is_valid().then_some(time)
+        if time.is_valid() {
+            Ok(time)
+        } else {
+            Err(time.invalid_time_error())
+        }
     }
 
-    /// 用给定的时、分、秒构造时刻，毫秒固定为 0；任一字段越界时返回 `None`。
+    /// 用给定的时、分、秒构造时刻，毫秒固定为 0；任一字段越界时返回
+    /// [`CalendarError::InvalidTime`]，错误中携带传入的字段与 0 毫秒。
     ///
     /// 等价于 `Self::from_hms_millis(hour, minute, second, 0)`。需要毫秒时请使用
     /// [`Time::from_hms_millis`]。
@@ -188,23 +224,25 @@ impl Time {
     /// use aurora_toolkit_core::calendar::time::Time;
     ///
     /// assert_eq!(
-    ///     Time::from_hms(9, 30, 0),
-    ///     Some(Time {
+    ///     Time::from_hms(9, 30, 0).unwrap(),
+    ///     Time {
     ///         hour: 9,
     ///         minute: 30,
     ///         second: 0,
     ///         millisecond: 0,
-    ///     })
+    ///     }
     /// );
-    /// assert_eq!(Time::from_hms(24, 0, 0), None);
+    /// assert!(Time::from_hms(24, 0, 0).is_err());
     /// ```
-    pub fn from_hms(hour: u8, minute: u8, second: u8) -> Option<Self> {
+    pub fn from_hms(hour: u8, minute: u8, second: u8) -> CalendarResult<Self> {
         Self::from_hms_millis(hour, minute, second, 0)
     }
 
     /// 用从 `00:00:00.000` 起经过的毫秒数构造时刻。
     ///
-    /// `millis` 的合法范围是 `0..86_400_000`，越界时返回 `None`。
+    /// `millis` 的合法范围是 `0..86_400_000`。越界时返回
+    /// [`CalendarError::ValueOutOfRange`]，错误名称固定为 `"millis of day"`，
+    /// 范围记为 `0..=86_399_999`。
     ///
     /// # 示例
     ///
@@ -212,38 +250,51 @@ impl Time {
     /// use aurora_toolkit_core::calendar::time::Time;
     ///
     /// assert_eq!(
-    ///     Time::from_millis_of_day(3_600_000),
-    ///     Some(Time {
+    ///     Time::from_millis_of_day(3_600_000).unwrap(),
+    ///     Time {
     ///         hour: 1,
     ///         minute: 0,
     ///         second: 0,
     ///         millisecond: 0,
-    ///     })
+    ///     }
     /// );
-    /// assert_eq!(Time::from_millis_of_day(86_400_000), None);
+    /// assert!(Time::from_millis_of_day(86_400_000).is_err());
     /// ```
-    pub fn from_millis_of_day(millis: u32) -> Option<Self> {
+    pub fn from_millis_of_day(millis: u32) -> CalendarResult<Self> {
         if millis >= MILLIS_PER_DAY {
-            return None;
+            return Err(CalendarError::ValueOutOfRange {
+                name: "millis of day",
+                value: i64::from(millis),
+                min: 0,
+                max: i64::from(MILLIS_PER_DAY - 1),
+            });
         }
+        Ok(Self::from_millis_unchecked(millis))
+    }
+
+    /// 将 `0..MILLIS_PER_DAY` 内的毫秒数拆分为时、分、秒、毫秒字段。
+    ///
+    /// 调用方保证 `millis` 在一天范围内；本方法不做范围检查，也不产生错误。
+    fn from_millis_unchecked(millis: u32) -> Self {
         let hour = (millis / MILLIS_PER_HOUR) as u8;
         let remainder = millis % MILLIS_PER_HOUR;
         let minute = (remainder / MILLIS_PER_MINUTE) as u8;
         let remainder = remainder % MILLIS_PER_MINUTE;
         let second = (remainder / MILLIS_PER_SECOND) as u8;
         let millisecond = (remainder % MILLIS_PER_SECOND) as u16;
-        Some(Self {
+        Self {
             hour,
             minute,
             second,
             millisecond,
-        })
+        }
     }
 
     /// 返回从 `00:00:00.000` 到当前时刻经过的毫秒数，范围为
     /// `0..86_400_000`。
     ///
-    /// 当前时刻非法时返回 `None`。
+    /// 当前时刻非法时返回 [`CalendarError::InvalidTime`]，错误中携带当前时刻的
+    /// 四个字段。
     ///
     /// # 示例
     ///
@@ -251,18 +302,18 @@ impl Time {
     /// use aurora_toolkit_core::calendar::time::Time;
     ///
     /// let time = Time::from_hms_millis(1, 2, 3, 4).unwrap();
-    /// assert_eq!(time.millis_of_day(), Some(3_723_004));
+    /// assert_eq!(time.millis_of_day().unwrap(), 3_723_004);
     ///
     /// let invalid = Time { hour: 24, minute: 0, second: 0, millisecond: 0 };
-    /// assert_eq!(invalid.millis_of_day(), None);
+    /// assert!(invalid.millis_of_day().is_err());
     /// ```
-    pub fn millis_of_day(self) -> Option<u32> {
+    pub fn millis_of_day(self) -> CalendarResult<u32> {
         if !self.is_valid() {
-            return None;
+            return Err(self.invalid_time_error());
         }
         let seconds =
             u32::from(self.hour) * 3_600 + u32::from(self.minute) * 60 + u32::from(self.second);
-        Some(seconds * MILLIS_PER_SECOND + u32::from(self.millisecond))
+        Ok(seconds * MILLIS_PER_SECOND + u32::from(self.millisecond))
     }
 
     /// 计算从当前时刻到 `other` 的毫秒差，即 `other - self`。
@@ -271,7 +322,8 @@ impl Time {
     /// 两者相同；返回值范围为 `-86_399_999..=86_399_999`。本方法只表示同一天
     /// 内的差，不处理跨午夜，例如 `23:59:59.999` 到 `00:00:00.000` 的差是
     /// 负数。返回值类型为 `i128`，与 [`DateTime::millis_until`] 保持一致。
-    /// 任一时刻非法时返回 `None`。
+    /// 任一时刻非法时返回 [`CalendarError::InvalidTime`]，错误中携带该非法时刻
+    /// 的字段；先校验当前时刻，再校验 `other`。
     ///
     /// [`DateTime::millis_until`]: crate::calendar::datetime::DateTime::millis_until
     ///
@@ -282,17 +334,17 @@ impl Time {
     ///
     /// let start = Time::from_hms_millis(9, 30, 0, 0).unwrap();
     /// let end = Time::from_hms_millis(10, 0, 0, 250).unwrap();
-    /// assert_eq!(start.millis_until(end), Some(1_800_250));
-    /// assert_eq!(end.millis_until(start), Some(-1_800_250));
+    /// assert_eq!(start.millis_until(end).unwrap(), 1_800_250);
+    /// assert_eq!(end.millis_until(start).unwrap(), -1_800_250);
     ///
     /// let last = Time::from_hms_millis(23, 59, 59, 999).unwrap();
     /// let midnight = Time::from_millis_of_day(0).unwrap();
-    /// assert_eq!(last.millis_until(midnight), Some(-86_399_999));
+    /// assert_eq!(last.millis_until(midnight).unwrap(), -86_399_999);
     /// ```
-    pub fn millis_until(self, other: Self) -> Option<i128> {
-        let current = self.millis_of_day()?;
-        let others = other.millis_of_day()?;
-        Some(i128::from(others) - i128::from(current))
+    pub fn millis_until(self, other: Self) -> CalendarResult<i128> {
+        let current = i128::from(self.millis_of_day()?);
+        let others = i128::from(other.millis_of_day()?);
+        Ok(others - current)
     }
 
     /// 计算从当前时刻到 `other` 的完整秒差，即 `other - self` 的毫秒差除以
@@ -300,7 +352,8 @@ impl Time {
     ///
     /// 正数表示 `other` 更晚，负数表示更早；不足一秒的余数被丢弃。例如
     /// `1,999` 毫秒的正差返回 `1`，反向的 `-1,999` 毫秒返回 `-1`。任一时刻
-    /// 非法时返回 `None`。本方法只表示同一天内的差，不处理跨午夜。
+    /// 非法时返回 [`CalendarError::InvalidTime`]。本方法只表示同一天内的差，
+    /// 不处理跨午夜。
     ///
     /// # 示例
     ///
@@ -309,19 +362,19 @@ impl Time {
     ///
     /// let start = Time::from_hms_millis(9, 30, 0, 0).unwrap();
     /// let end = Time::from_hms_millis(10, 0, 1, 999).unwrap();
-    /// assert_eq!(start.seconds_until(end), Some(1_801));
-    /// assert_eq!(end.seconds_until(start), Some(-1_801));
+    /// assert_eq!(start.seconds_until(end).unwrap(), 1_801);
+    /// assert_eq!(end.seconds_until(start).unwrap(), -1_801);
     /// ```
-    pub fn seconds_until(self, other: Self) -> Option<i128> {
-        self.millis_until(other)
-            .map(|millis| millis / i128::from(MILLIS_PER_SECOND))
+    pub fn seconds_until(self, other: Self) -> CalendarResult<i128> {
+        Ok(self.millis_until(other)? / i128::from(MILLIS_PER_SECOND))
     }
 
     /// 计算从当前时刻到 `other` 的完整分钟差，即 `other - self` 的毫秒差除以
     /// 60,000 后向零截断。
     ///
     /// 不足一分钟的余数被丢弃，正负号规则与 [`Time::millis_until`] 相同。任一
-    /// 时刻非法时返回 `None`。本方法只表示同一天内的差，不处理跨午夜。
+    /// 时刻非法时返回 [`CalendarError::InvalidTime`]。本方法只表示同一天内的
+    /// 差，不处理跨午夜。
     ///
     /// # 示例
     ///
@@ -330,19 +383,19 @@ impl Time {
     ///
     /// let start = Time::from_hms(9, 30, 0).unwrap();
     /// let end = Time::from_hms(10, 30, 59).unwrap();
-    /// assert_eq!(start.minutes_until(end), Some(60));
-    /// assert_eq!(end.minutes_until(start), Some(-60));
+    /// assert_eq!(start.minutes_until(end).unwrap(), 60);
+    /// assert_eq!(end.minutes_until(start).unwrap(), -60);
     /// ```
-    pub fn minutes_until(self, other: Self) -> Option<i128> {
-        self.millis_until(other)
-            .map(|millis| millis / i128::from(MILLIS_PER_MINUTE))
+    pub fn minutes_until(self, other: Self) -> CalendarResult<i128> {
+        Ok(self.millis_until(other)? / i128::from(MILLIS_PER_MINUTE))
     }
 
     /// 计算从当前时刻到 `other` 的完整小时差，即 `other - self` 的毫秒差除以
     /// 3,600,000 后向零截断。
     ///
     /// 不足一小时的余数被丢弃，正负号规则与 [`Time::millis_until`] 相同。任一
-    /// 时刻非法时返回 `None`。本方法只表示同一天内的差，不处理跨午夜。
+    /// 时刻非法时返回 [`CalendarError::InvalidTime`]。本方法只表示同一天内的
+    /// 差，不处理跨午夜。
     ///
     /// # 示例
     ///
@@ -351,12 +404,11 @@ impl Time {
     ///
     /// let start = Time::from_hms(9, 30, 0).unwrap();
     /// let end = Time::from_hms(12, 29, 59).unwrap();
-    /// assert_eq!(start.hours_until(end), Some(2));
-    /// assert_eq!(end.hours_until(start), Some(-2));
+    /// assert_eq!(start.hours_until(end).unwrap(), 2);
+    /// assert_eq!(end.hours_until(start).unwrap(), -2);
     /// ```
-    pub fn hours_until(self, other: Self) -> Option<i128> {
-        self.millis_until(other)
-            .map(|millis| millis / i128::from(MILLIS_PER_HOUR))
+    pub fn hours_until(self, other: Self) -> CalendarResult<i128> {
+        Ok(self.millis_until(other)? / i128::from(MILLIS_PER_HOUR))
     }
 
     /// 在当前时刻上增加 `hours` 小时，超过 24 小时按一天回绕。
@@ -438,14 +490,16 @@ impl Time {
     }
 
     /// 把当前字段按数值换算为日内总毫秒数，加上 `delta_millis` 后对一天取模。
+    ///
+    /// 取模结果必然落在 `0..MILLIS_PER_DAY` 内，因此直接拆分字段，
+    /// 不经过可能失败的构造路径。
     fn add_millis_within_day(self, delta_millis: u64) -> Self {
         let current = u64::from(self.hour) * u64::from(MILLIS_PER_HOUR)
             + u64::from(self.minute) * u64::from(MILLIS_PER_MINUTE)
             + u64::from(self.second) * u64::from(MILLIS_PER_SECOND)
             + u64::from(self.millisecond);
         let wrapped = (current + delta_millis) % u64::from(MILLIS_PER_DAY);
-        Self::from_millis_of_day(wrapped as u32)
-            .expect("wrapped milliseconds must be less than one day")
+        Self::from_millis_unchecked(wrapped as u32)
     }
 }
 
@@ -526,6 +580,24 @@ mod tests {
             minute,
             second,
             millisecond,
+        }
+    }
+
+    fn invalid_time(hour: u8, minute: u8, second: u8, millisecond: u16) -> CalendarError {
+        CalendarError::InvalidTime {
+            hour,
+            minute,
+            second,
+            millisecond,
+        }
+    }
+
+    fn millis_out_of_range(value: u32) -> CalendarError {
+        CalendarError::ValueOutOfRange {
+            name: "millis of day",
+            value: i64::from(value),
+            min: 0,
+            max: 86_399_999,
         }
     }
 
@@ -645,8 +717,9 @@ mod tests {
         }
     }
 
-    /// `format_iso` 对非法时刻返回 `None`：覆盖小时、分钟、秒、毫秒各自越界
-    /// 以及全部字段取最大值的情况，不输出不符合 ISO 格式的字符串。
+    /// `format_iso` 对非法时刻返回携带该时刻字段的 `InvalidTime`：覆盖小时、
+    /// 分钟、秒、毫秒各自越界以及全部字段取最大值的情况，不输出不符合 ISO 格式
+    /// 的字符串。
     #[test]
     fn test_format_iso_invalid() {
         let invalid = [
@@ -657,7 +730,15 @@ mod tests {
             time(u8::MAX, u8::MAX, u8::MAX, u16::MAX),
         ];
         for value in invalid {
-            assert_eq!(value.format_iso(), None);
+            assert_eq!(
+                value.format_iso(),
+                Err(invalid_time(
+                    value.hour,
+                    value.minute,
+                    value.second,
+                    value.millisecond,
+                ))
+            );
         }
     }
 
@@ -679,73 +760,108 @@ mod tests {
     }
 
     /// `from_hms_millis` 保留四个字段，并在边界值合法时构造成功；小时、
-    /// 分钟、秒或毫秒任一越界时返回 `None`。
+    /// 分钟、秒或毫秒任一越界时返回携带传入字段的 `InvalidTime`。
     #[test]
     fn test_from_hms_millis() {
-        assert_eq!(Time::from_hms_millis(0, 0, 0, 0), Some(time(0, 0, 0, 0)));
+        assert_eq!(Time::from_hms_millis(0, 0, 0, 0), Ok(time(0, 0, 0, 0)));
         assert_eq!(
             Time::from_hms_millis(23, 59, 59, 999),
-            Some(time(23, 59, 59, 999))
+            Ok(time(23, 59, 59, 999))
         );
-        assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
-        assert_eq!(Time::from_hms_millis(0, 60, 0, 0), None);
-        assert_eq!(Time::from_hms_millis(0, 0, 60, 0), None);
-        assert_eq!(Time::from_hms_millis(0, 0, 0, 1_000), None);
+        assert_eq!(
+            Time::from_hms_millis(24, 0, 0, 0),
+            Err(invalid_time(24, 0, 0, 0))
+        );
+        assert_eq!(
+            Time::from_hms_millis(0, 60, 0, 0),
+            Err(invalid_time(0, 60, 0, 0))
+        );
+        assert_eq!(
+            Time::from_hms_millis(0, 0, 60, 0),
+            Err(invalid_time(0, 0, 60, 0))
+        );
+        assert_eq!(
+            Time::from_hms_millis(0, 0, 0, 1_000),
+            Err(invalid_time(0, 0, 0, 1_000))
+        );
         assert_eq!(
             Time::from_hms_millis(u8::MAX, u8::MAX, u8::MAX, u16::MAX),
-            None
+            Err(invalid_time(u8::MAX, u8::MAX, u8::MAX, u16::MAX))
         );
     }
 
     /// 整秒构造：覆盖零点、日末和毫秒固定为 0，并验证小时、分钟、秒越界时
-    /// 返回 `None`。
+    /// 返回携带 0 毫秒的 `InvalidTime`。
     #[test]
     fn test_from_hms() {
-        assert_eq!(Time::from_hms(0, 0, 0), Some(time(0, 0, 0, 0)));
-        assert_eq!(Time::from_hms(23, 59, 59), Some(time(23, 59, 59, 0)));
+        assert_eq!(Time::from_hms(0, 0, 0), Ok(time(0, 0, 0, 0)));
+        assert_eq!(Time::from_hms(23, 59, 59), Ok(time(23, 59, 59, 0)));
         assert_eq!(
             Time::from_hms(12, 34, 56).unwrap().millis_of_day(),
-            Some(45_296_000)
+            Ok(45_296_000)
         );
-        assert_eq!(Time::from_hms(24, 0, 0), None);
-        assert_eq!(Time::from_hms(0, 60, 0), None);
-        assert_eq!(Time::from_hms(0, 0, 60), None);
-        assert_eq!(Time::from_hms(u8::MAX, u8::MAX, u8::MAX), None);
+        assert_eq!(Time::from_hms(24, 0, 0), Err(invalid_time(24, 0, 0, 0)));
+        assert_eq!(Time::from_hms(0, 60, 0), Err(invalid_time(0, 60, 0, 0)));
+        assert_eq!(Time::from_hms(0, 0, 60), Err(invalid_time(0, 0, 60, 0)));
+        assert_eq!(
+            Time::from_hms(u8::MAX, u8::MAX, u8::MAX),
+            Err(invalid_time(u8::MAX, u8::MAX, u8::MAX, 0))
+        );
     }
 
     /// 日内毫秒转时刻：覆盖 0、不足一秒、整秒、整分、整时、日末最大值，
-    /// 以及等于一天的毫秒数和 `u32::MAX` 两个越界值。
+    /// 以及等于一天的毫秒数和 `u32::MAX` 两个越界值；越界时返回
+    /// `ValueOutOfRange`。
     #[test]
     fn test_from_millis_of_day() {
-        assert_eq!(Time::from_millis_of_day(0), Some(time(0, 0, 0, 0)));
-        assert_eq!(Time::from_millis_of_day(1), Some(time(0, 0, 0, 1)));
-        assert_eq!(Time::from_millis_of_day(999), Some(time(0, 0, 0, 999)));
-        assert_eq!(Time::from_millis_of_day(1_000), Some(time(0, 0, 1, 0)));
-        assert_eq!(Time::from_millis_of_day(60_000), Some(time(0, 1, 0, 0)));
-        assert_eq!(Time::from_millis_of_day(3_600_000), Some(time(1, 0, 0, 0)));
+        assert_eq!(Time::from_millis_of_day(0), Ok(time(0, 0, 0, 0)));
+        assert_eq!(Time::from_millis_of_day(1), Ok(time(0, 0, 0, 1)));
+        assert_eq!(Time::from_millis_of_day(999), Ok(time(0, 0, 0, 999)));
+        assert_eq!(Time::from_millis_of_day(1_000), Ok(time(0, 0, 1, 0)));
+        assert_eq!(Time::from_millis_of_day(60_000), Ok(time(0, 1, 0, 0)));
+        assert_eq!(Time::from_millis_of_day(3_600_000), Ok(time(1, 0, 0, 0)));
         assert_eq!(
             Time::from_millis_of_day(86_399_999),
-            Some(time(23, 59, 59, 999))
+            Ok(time(23, 59, 59, 999))
         );
-        assert_eq!(Time::from_millis_of_day(86_400_000), None);
-        assert_eq!(Time::from_millis_of_day(u32::MAX), None);
+        assert_eq!(
+            Time::from_millis_of_day(86_400_000),
+            Err(millis_out_of_range(86_400_000))
+        );
+        assert_eq!(
+            Time::from_millis_of_day(u32::MAX),
+            Err(millis_out_of_range(u32::MAX))
+        );
     }
 
     /// 时刻转日内毫秒：`millis_of_day` 按 `((小时 * 60 + 分钟) * 60 + 秒)
-    /// * 1000 + 毫秒` 计算，覆盖零点和日末上限；任一字段非法时返回 `None`。
+    /// * 1000 + 毫秒` 计算，覆盖零点和日末上限；任一字段非法时返回携带该时刻
+    /// 字段的 `InvalidTime`。
     #[test]
     fn test_millis_of_day() {
-        assert_eq!(time(0, 0, 0, 0).millis_of_day(), Some(0));
-        assert_eq!(time(0, 0, 0, 1).millis_of_day(), Some(1));
-        assert_eq!(time(0, 0, 1, 0).millis_of_day(), Some(1_000));
-        assert_eq!(time(0, 1, 0, 0).millis_of_day(), Some(60_000));
-        assert_eq!(time(1, 0, 0, 0).millis_of_day(), Some(3_600_000));
-        assert_eq!(time(12, 34, 56, 789).millis_of_day(), Some(45_296_789));
-        assert_eq!(time(23, 59, 59, 999).millis_of_day(), Some(86_399_999));
-        assert_eq!(time(24, 0, 0, 0).millis_of_day(), None);
-        assert_eq!(time(0, 60, 0, 0).millis_of_day(), None);
-        assert_eq!(time(0, 0, 60, 0).millis_of_day(), None);
-        assert_eq!(time(0, 0, 0, 1_000).millis_of_day(), None);
+        assert_eq!(time(0, 0, 0, 0).millis_of_day(), Ok(0));
+        assert_eq!(time(0, 0, 0, 1).millis_of_day(), Ok(1));
+        assert_eq!(time(0, 0, 1, 0).millis_of_day(), Ok(1_000));
+        assert_eq!(time(0, 1, 0, 0).millis_of_day(), Ok(60_000));
+        assert_eq!(time(1, 0, 0, 0).millis_of_day(), Ok(3_600_000));
+        assert_eq!(time(12, 34, 56, 789).millis_of_day(), Ok(45_296_789));
+        assert_eq!(time(23, 59, 59, 999).millis_of_day(), Ok(86_399_999));
+        assert_eq!(
+            time(24, 0, 0, 0).millis_of_day(),
+            Err(invalid_time(24, 0, 0, 0))
+        );
+        assert_eq!(
+            time(0, 60, 0, 0).millis_of_day(),
+            Err(invalid_time(0, 60, 0, 0))
+        );
+        assert_eq!(
+            time(0, 0, 60, 0).millis_of_day(),
+            Err(invalid_time(0, 0, 60, 0))
+        );
+        assert_eq!(
+            time(0, 0, 0, 1_000).millis_of_day(),
+            Err(invalid_time(0, 0, 0, 1_000))
+        );
     }
 
     /// `from_millis_of_day` 与 `millis_of_day` 在合法范围内互为逆运算；
@@ -765,7 +881,7 @@ mod tests {
         ];
         for sample in samples {
             let millis = sample.millis_of_day().unwrap();
-            assert_eq!(Time::from_millis_of_day(millis), Some(sample));
+            assert_eq!(Time::from_millis_of_day(millis), Ok(sample));
         }
     }
 
@@ -775,24 +891,33 @@ mod tests {
     fn test_millis_until() {
         let start = time(9, 30, 0, 0);
         let end = time(10, 0, 0, 250);
-        assert_eq!(start.millis_until(end), Some(1_800_250));
-        assert_eq!(end.millis_until(start), Some(-1_800_250));
-        assert_eq!(start.millis_until(start), Some(0));
+        assert_eq!(start.millis_until(end), Ok(1_800_250));
+        assert_eq!(end.millis_until(start), Ok(-1_800_250));
+        assert_eq!(start.millis_until(start), Ok(0));
 
         let midnight = time(0, 0, 0, 0);
         let last = time(23, 59, 59, 999);
-        assert_eq!(midnight.millis_until(last), Some(86_399_999));
-        assert_eq!(last.millis_until(midnight), Some(-86_399_999));
+        assert_eq!(midnight.millis_until(last), Ok(86_399_999));
+        assert_eq!(last.millis_until(midnight), Ok(-86_399_999));
     }
 
-    /// 非法时刻参与时间差计算：当前时刻或 `other` 任一非法都返回 `None`，
-    /// 不返回错误差值。
+    /// 非法时刻参与时间差计算：先校验当前时刻，再校验 `other`，返回携带该非法
+    /// 时刻字段的 `InvalidTime`，不返回错误差值。
     #[test]
     fn test_millis_until_invalid_input() {
         let valid = time(12, 0, 0, 0);
-        assert_eq!(time(24, 0, 0, 0).millis_until(valid), None);
-        assert_eq!(valid.millis_until(time(0, 60, 0, 0)), None);
-        assert_eq!(time(0, 0, 60, 0).millis_until(time(0, 0, 0, 1_000)), None);
+        assert_eq!(
+            time(24, 0, 0, 0).millis_until(valid),
+            Err(invalid_time(24, 0, 0, 0))
+        );
+        assert_eq!(
+            valid.millis_until(time(0, 60, 0, 0)),
+            Err(invalid_time(0, 60, 0, 0))
+        );
+        assert_eq!(
+            time(0, 0, 60, 0).millis_until(time(0, 0, 0, 1_000)),
+            Err(invalid_time(0, 0, 60, 0))
+        );
     }
 
     /// `seconds_until` 返回向零截断的完整秒差：1,999 毫秒的正反向分别为
@@ -801,15 +926,15 @@ mod tests {
     fn test_seconds_until() {
         let start = time(9, 30, 0, 0);
         let end = time(10, 0, 1, 999);
-        assert_eq!(start.seconds_until(end), Some(1_801));
-        assert_eq!(end.seconds_until(start), Some(-1_801));
-        assert_eq!(start.seconds_until(start), Some(0));
-        assert_eq!(start.seconds_until(time(9, 30, 0, 999)), Some(0));
-        assert_eq!(time(9, 30, 0, 999).seconds_until(start), Some(0));
-        assert_eq!(start.seconds_until(time(9, 29, 58, 1)), Some(-1));
+        assert_eq!(start.seconds_until(end), Ok(1_801));
+        assert_eq!(end.seconds_until(start), Ok(-1_801));
+        assert_eq!(start.seconds_until(start), Ok(0));
+        assert_eq!(start.seconds_until(time(9, 30, 0, 999)), Ok(0));
+        assert_eq!(time(9, 30, 0, 999).seconds_until(start), Ok(0));
+        assert_eq!(start.seconds_until(time(9, 29, 58, 1)), Ok(-1));
         assert_eq!(
             time(0, 0, 0, 0).seconds_until(time(23, 59, 59, 999)),
-            Some(86_399)
+            Ok(86_399)
         );
     }
 
@@ -818,11 +943,11 @@ mod tests {
     #[test]
     fn test_minutes_until() {
         let start = time(9, 30, 0, 0);
-        assert_eq!(start.minutes_until(time(10, 30, 59, 999)), Some(60));
-        assert_eq!(time(10, 30, 59, 999).minutes_until(start), Some(-60));
-        assert_eq!(start.minutes_until(time(9, 31, 59, 999)), Some(1));
-        assert_eq!(start.minutes_until(time(9, 30, 59, 999)), Some(0));
-        assert_eq!(start.minutes_until(time(9, 28, 59, 1)), Some(-1));
+        assert_eq!(start.minutes_until(time(10, 30, 59, 999)), Ok(60));
+        assert_eq!(time(10, 30, 59, 999).minutes_until(start), Ok(-60));
+        assert_eq!(start.minutes_until(time(9, 31, 59, 999)), Ok(1));
+        assert_eq!(start.minutes_until(time(9, 30, 59, 999)), Ok(0));
+        assert_eq!(start.minutes_until(time(9, 28, 59, 1)), Ok(-1));
     }
 
     /// `hours_until` 按 3,600,000 毫秒换算并向零截断：差 2 小时 59 分
@@ -831,23 +956,32 @@ mod tests {
     fn test_hours_until() {
         let start = time(9, 30, 0, 0);
         let end = time(12, 29, 59, 999);
-        assert_eq!(start.hours_until(end), Some(2));
-        assert_eq!(end.hours_until(start), Some(-2));
-        assert_eq!(start.hours_until(time(12, 30, 0, 0)), Some(3));
-        assert_eq!(time(12, 30, 0, 0).hours_until(start), Some(-3));
+        assert_eq!(start.hours_until(end), Ok(2));
+        assert_eq!(end.hours_until(start), Ok(-2));
+        assert_eq!(start.hours_until(time(12, 30, 0, 0)), Ok(3));
+        assert_eq!(time(12, 30, 0, 0).hours_until(start), Ok(-3));
     }
 
-    /// 新增的三个单位差方法在实际时刻或 `other` 任一非法时都返回 `None`，
+    /// 新增的三个单位差方法在当前时刻或 `other` 任一非法时都返回 `InvalidTime`，
     /// 不产生截断后的错误结果。
     #[test]
     fn test_unit_until_invalid_input() {
-        let methods: [fn(Time, Time) -> Option<i128>; 3] =
+        let methods: [fn(Time, Time) -> CalendarResult<i128>; 3] =
             [Time::seconds_until, Time::minutes_until, Time::hours_until];
         let valid = time(12, 0, 0, 0);
         for until in methods {
-            assert_eq!(until(time(24, 0, 0, 0), valid), None);
-            assert_eq!(until(valid, time(0, 60, 0, 0)), None);
-            assert_eq!(until(time(0, 0, 60, 0), time(0, 0, 0, 1_000)), None);
+            assert_eq!(
+                until(time(24, 0, 0, 0), valid),
+                Err(invalid_time(24, 0, 0, 0))
+            );
+            assert_eq!(
+                until(valid, time(0, 60, 0, 0)),
+                Err(invalid_time(0, 60, 0, 0))
+            );
+            assert_eq!(
+                until(time(0, 0, 60, 0), time(0, 0, 0, 1_000)),
+                Err(invalid_time(0, 0, 60, 0))
+            );
         }
     }
 

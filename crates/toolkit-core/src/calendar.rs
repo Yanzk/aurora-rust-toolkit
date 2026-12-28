@@ -20,12 +20,25 @@
 //!   包含节气枚举 [`SolarTerm`](solar_term::SolarTerm)、日期查询
 //!   [`get_solar_term`](solar_term::get_solar_term) 与名称查询
 //!   [`get_solar_term_name`](solar_term::get_solar_term_name)、节气公历日期
-//!   [`get_term_solar_date`](solar_term::get_term_solar_date) 与节气月序
+//!   [`get_term_solar_date`](solar_term::get_term_solar_date) 与节气月地支
 //!   [`get_term_month`](solar_term::get_term_month)。
 //! - [`ganzhi`]：天干地支、六十甲子、干支纪年/月/日与时辰刻数工具；日干支
 //!   按与 [`date`] 相同的混合历连续日序计算。
 //!
-//! `Date`、`Time` 和 `DateTime` 的 ISO 8601 解析错误统一使用 [`IsoError`]。
+//! ## 支持范围
+//!
+//! | 功能 | 支持范围 |
+//! | --- | --- |
+//! | 公历日期、时刻与日期时间（`Date` / `Time` / `DateTime`） | `i32` 年份（年份 0 除外） |
+//! | 农历换算（`lunar_calendar`） | 公历 1900-01-31 至 2100-12-31 |
+//! | 节气查询、节气月与立春换年（`solar_term` / `year_by_lichun`） | 公历 1900-01-01 至 3000-12-31 |
+//! | 农历年份数字 `year`、生肖 `lunar_year_animal` | 任意 `i32` |
+//!
+//! 日期、时刻、农历、节气与干支计算中所有可能失败的接口统一返回
+//! [`CalendarResult`]，错误类型为 [`CalendarError`]，错误信息包含具体的
+//! 日期、时刻、年份、索引或数值。`Date`、`Time` 和 `DateTime` 的 ISO 8601
+//! 解析错误仍使用 [`IsoError`]，并可通过 `From<IsoError>` 转换为
+//! [`CalendarError`]。
 //!
 //! [`lunar_calendar`]: lunar_calendar
 //! [`ganzhi`]: ganzhi
@@ -33,10 +46,12 @@
 mod civil;
 pub mod date;
 pub mod datetime;
+mod error;
 pub mod ganzhi;
 mod iso;
 pub mod lunar_calendar;
 pub mod solar_term;
 pub mod time;
 
+pub use error::{CalendarError, CalendarResult};
 pub use iso::IsoError;

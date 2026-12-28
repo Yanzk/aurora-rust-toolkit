@@ -4,13 +4,16 @@
 //!
 //! - 天干 [`HeavenlyStem`] 与地支 [`EarthlyBranch`] 的索引、中文名称和拼音转换；
 //! - 六十甲子组合 [`GanZhi`]；
-//! - 干支纪年 [`year_ganzhi`]、干支纪月 [`month_ganzhi`] 与干支纪日 [`day_ganzhi`]；
-//! - 时辰 [`hour_zhi`]、刻 [`Quarter`]、分钟到刻的换算 [`minute_quarter`] 与时刻
+//! - 干支纪年 [`year`]、干支纪月 [`month`] 与干支纪日 [`day`]；
+//! - 时辰 [`hour_branch`]、刻 [`Quarter`]、分钟到刻的换算 [`minute_quarter`] 与时刻
 //!   [`Moment`]。
 //!
 //! 干支纪月以节气月为分界，并与 1900–3000 年的节气数据保持一致；干支纪年接收的是
 //! 年份数字，不会自动处理立春或春节交界。
 
+#[cfg(test)]
+use super::error::CalendarError;
+use super::error::CalendarResult;
 use crate::calendar::date::Date;
 use crate::calendar::lunar_calendar;
 use crate::calendar::solar_term;
@@ -67,6 +70,22 @@ impl HeavenlyStem {
             7 => Self::Xin,
             8 => Self::Ren,
             _ => Self::Gui,
+        }
+    }
+
+    /// 返回天干索引（甲=0、乙=1、……、癸=9）。
+    pub fn as_index(&self) -> u8 {
+        match self {
+            Self::Jia => 0,
+            Self::Yi => 1,
+            Self::Bing => 2,
+            Self::Ding => 3,
+            Self::Wu => 4,
+            Self::Ji => 5,
+            Self::Geng => 6,
+            Self::Xin => 7,
+            Self::Ren => 8,
+            Self::Gui => 9,
         }
     }
 
@@ -170,6 +189,24 @@ impl EarthlyBranch {
         }
     }
 
+    /// 返回地支索引（子=0、丑=1、……、亥=11）。
+    pub fn as_index(&self) -> u8 {
+        match self {
+            Self::Zi => 0,
+            Self::Chou => 1,
+            Self::Yin => 2,
+            Self::Mao => 3,
+            Self::Chen => 4,
+            Self::Si => 5,
+            Self::Wu => 6,
+            Self::Wei => 7,
+            Self::Shen => 8,
+            Self::You => 9,
+            Self::Xu => 10,
+            Self::Hai => 11,
+        }
+    }
+
     /// 返回中文名称，如 `"子"`。
     pub fn as_chinese(&self) -> &'static str {
         match self {
@@ -228,7 +265,7 @@ impl GanZhi {
     ///
     /// 注意：本方法不校验两者能否组成六十甲子中的合法组合。例如
     /// [`HeavenlyStem::Jia`] 与 [`EarthlyBranch::Chou`] 可以构造成功，但不在六十甲子中。
-    /// 通过 [`year_ganzhi`]、[`month_ganzhi`]、[`day_ganzhi`] 获取的组合一定合法。
+    /// 通过 [`year`]、[`month`]、[`day`] 获取的组合一定合法。
     ///
     /// # 示例
     ///
@@ -241,6 +278,26 @@ impl GanZhi {
     /// ```
     pub fn new(stem: HeavenlyStem, branch: EarthlyBranch) -> Self {
         Self { stem, branch }
+    }
+
+    /// 返回干支在六十甲子中的索引（甲子=0、乙丑=1、……、癸亥=59）。
+    ///
+    /// 天干与地支不能组成六十甲子中的合法组合时返回 `None`。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, GanZhi, HeavenlyStem};
+    ///
+    /// let gz = GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Zi);
+    /// assert_eq!(gz.as_index(), Some(0));
+    /// let invalid = GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Chou);
+    /// assert_eq!(invalid.as_index(), None);
+    /// ```
+    pub fn as_index(&self) -> Option<u8> {
+        let stem = self.stem.as_index();
+        let branch = self.branch.as_index();
+        (0..60u8).find(|&index| index % 10 == stem && index % 12 == branch)
     }
 
     /// 返回中文干支，如 `"甲子"`。
@@ -308,6 +365,20 @@ impl Quarter {
             5 => Self::Q6,
             6 => Self::Q7,
             _ => Self::Q8,
+        }
+    }
+
+    /// 返回刻的索引（一刻=0、二刻=1、……、八刻=7）。
+    pub fn as_index(&self) -> u8 {
+        match self {
+            Self::Q1 => 0,
+            Self::Q2 => 1,
+            Self::Q3 => 2,
+            Self::Q4 => 3,
+            Self::Q5 => 4,
+            Self::Q6 => 5,
+            Self::Q7 => 6,
+            Self::Q8 => 7,
         }
     }
 
@@ -396,21 +467,16 @@ fn ganzhi(index: i64) -> GanZhi {
     )
 }
 
-/// 根据农历年份计算干支纪年——以农历正月初一为岁首的民俗年界。
+/// 根据农历年份数字计算干支纪年。
 ///
-/// 本函数按**农历年**划分岁首：干支随农历正月初一（春节）换年，用于黄历、
-/// 日历、生肖等日常民俗、官方农历与国民认知（例如 1900 年正月初一之后是庚子年，
-/// 2024 农历年为甲辰年、生肖属龙）。
+/// 参数 `year` 视为农历年份数字，支持任意 `i32` 年份，结果以 60 年为一个周期；
+/// 例如 1900 年对应庚子、2024 年对应甲辰。本函数只根据年份数字计算，不处理
+/// 具体日期边界，也不校验农历数据支持范围。
 ///
-/// 如果需要**八字、命理、风水**体系的干支纪年（以立春换年，即「立春切」），
-/// 请使用 [`year_by_lichun`]：它接受具体公历日期，在立春当天换岁；
-/// 立春早于春节的年份里，两套结果在年初若干天内不同（例如 2024 年立春为
-/// 2 月 4 日、春节为 2 月 10 日，2 月 4–9 日按立春已是甲辰年，
-/// 按农历仍属癸卯年）。
+/// 已知公历日期时，请按所需年界选择：
 ///
-/// 参数 `year` 为农历年份数字，支持任意 `i32` 年份，结果以 60 年为一个周期；
-/// 本函数只根据年份数字计算，不处理具体日期边界。已知公历日期、想求该日期
-/// 所属农历年的干支时请使用 [`year_by_chinese_new_year`]。
+/// - [`year_by_chinese_new_year`]：按农历年界（春节）切换；
+/// - [`year_by_lichun`]：按立春切换（八字、命理、风水所用的年柱）。
 ///
 /// 基准：1900 年为庚子年，对应六十甲子索引 36，因此索引等价于
 /// `(year - 1900 + 36) mod 60 = (year + 56) mod 60`。
@@ -418,14 +484,14 @@ fn ganzhi(index: i64) -> GanZhi {
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::ganzhi::year_ganzhi;
+/// use aurora_toolkit_core::calendar::ganzhi::year;
 ///
-/// assert_eq!(year_ganzhi(1900).as_chinese(), "庚子");
-/// assert_eq!(year_ganzhi(1984).as_chinese(), "甲子");
-/// assert_eq!(year_ganzhi(2024).as_chinese(), "甲辰");
-/// assert_eq!(year_ganzhi(2024), year_ganzhi(2024 + 60));
+/// assert_eq!(year(1900).as_chinese(), "庚子");
+/// assert_eq!(year(1984).as_chinese(), "甲子");
+/// assert_eq!(year(2024).as_chinese(), "甲辰");
+/// assert_eq!(year(2024), year(2024 + 60));
 /// ```
-pub fn year_ganzhi(year: i32) -> GanZhi {
+pub fn year(year: i32) -> GanZhi {
     // 1900 年为庚子年，对应六十甲子索引 36：
     // (year - 1900 + 36) mod 60 = (year + 56) mod 60
     let index = i64::from(year) + 56;
@@ -435,7 +501,8 @@ pub fn year_ganzhi(year: i32) -> GanZhi {
 /// 根据公历日期计算以立春换年的干支纪年——即八字、命理、风水所用的年柱。
 ///
 /// 干支年以立春为岁首切换：立春当天起算入新的干支年，立春之前仍属上一干支年。
-/// 这与按农历正月初一换年的 [`year_ganzhi`]（黄历、生肖等民俗用途）相对；
+/// 这与按农历年界（春节）切换的 [`year_by_chinese_new_year`] 相对；
+/// [`year`] 只按农历年份数字换算，不处理日期边界。
 /// 立春早于春节的年份里，两套年界在年初若干天内结果不同（例如 2024 年立春为
 /// 2 月 4 日、春节为 2 月 10 日，2 月 4–9 日按本函数已是甲辰年，
 /// 按农历年界仍属癸卯年）。
@@ -446,11 +513,15 @@ pub fn year_ganzhi(year: i32) -> GanZhi {
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 年份越界或日期非法时返回 `None`。
+/// 年份越界（超出 1900–3000）时返回
+/// [`CalendarError::YearOutOfRange`](crate::calendar::CalendarError::YearOutOfRange)，
+/// 日期非法时返回
+/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)。
 ///
 /// # 示例
 ///
 /// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
 /// use aurora_toolkit_core::calendar::ganzhi::year_by_lichun;
 ///
 /// // 2024 年立春为 2 月 4 日：立春前属癸卯年，立春起为甲辰年
@@ -459,27 +530,29 @@ pub fn year_ganzhi(year: i32) -> GanZhi {
 /// // 2025 年立春为 2 月 3 日
 /// assert_eq!(year_by_lichun(2025, 2, 2).unwrap().as_chinese(), "甲辰");
 /// assert_eq!(year_by_lichun(2025, 2, 3).unwrap().as_chinese(), "乙巳");
-/// assert_eq!(year_by_lichun(2024, 2, 30), None);
+/// assert!(matches!(
+///     year_by_lichun(2024, 2, 30),
+///     Err(CalendarError::InvalidDate { .. })
+/// ));
 /// ```
-pub fn year_by_lichun(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+pub fn year_by_lichun(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
     let term_month = solar_term::get_term_month(year, month, day)?;
 
-    // 立春之前仍属上一干支年：公历 1 月以及立春前的 2 月需要把年份减 1。
-    // 注意不能只根据 term_month <= 2 判断，因为 12 月的子月同样返回 1，
-    // 但它仍属于当年的干支年。
-    let solar_year = if month <= 2 && term_month <= 2 {
+    // 立春之前仍属上一干支年：公历 1 月以及立春前的 2 月（仍为丑月）需要把
+    // 年份减 1。12 月的子月同样属于子，但它仍属于当年的干支年。
+    let solar_year = if month == 1 || (month == 2 && term_month == EarthlyBranch::Chou) {
         year - 1
     } else {
         year
     };
 
-    Some(year_ganzhi(solar_year))
+    Ok(self::year(solar_year))
 }
 
 /// 根据公历日期计算所属农历年的干支纪年——即农历年界（春节换年）的日期入参版本。
 ///
 /// 先把公历日期换算为所属农历年（春节前属上一农历年、春节起属当年农历年），
-/// 再按 [`year_ganzhi`] 取该农历年的干支，用于黄历、生肖等日常民俗、官方农历
+/// 再按 [`year`] 取该农历年的干支，用于黄历、生肖等日常民俗、官方农历
 /// 与国民认知场景中「这个日期属于哪个农历年」的判断。
 ///
 /// 与按立春换年的 [`year_by_lichun`] 相对：立春早于春节的年份里，两套结果
@@ -492,26 +565,34 @@ pub fn year_by_lichun(year: i32, month: u8, day: u8) -> Option<GanZhi> {
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 日期非法、早于 1900-01-31（农历 1900 年正月初一）或超出 2100-12-31 时返回 `None`。
+/// 日期非法、早于 1900-01-31（农历 1900 年正月初一）或超出 2100-12-31 时返回
+/// [`CalendarError`](crate::calendar::CalendarError)：年份为 0 返回 `InvalidYear`，
+/// 其他非法日期返回 `InvalidDate`，早于农历表起点或换算结果超出支持范围返回
+/// `DateOutOfRange`，年份超出农历表返回 `YearOutOfRange`。
 ///
 /// # 示例
 ///
 /// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
 /// use aurora_toolkit_core::calendar::ganzhi::year_by_chinese_new_year;
 ///
 /// // 2024 年春节为 2 月 10 日：此前属 2023 癸卯年，当日起属 2024 甲辰年
 /// assert_eq!(year_by_chinese_new_year(2024, 2, 9).unwrap().as_chinese(), "癸卯");
 /// assert_eq!(year_by_chinese_new_year(2024, 2, 10).unwrap().as_chinese(), "甲辰");
 /// // 1900-01-31 之前没有农历数据
-/// assert_eq!(year_by_chinese_new_year(1900, 1, 1), None);
-/// assert_eq!(year_by_chinese_new_year(2024, 2, 30), None);
+/// assert!(matches!(
+///     year_by_chinese_new_year(1900, 1, 1),
+///     Err(CalendarError::DateOutOfRange { .. })
+/// ));
+/// assert!(matches!(
+///     year_by_chinese_new_year(2024, 2, 30),
+///     Err(CalendarError::InvalidDate { .. })
+/// ));
 /// ```
-pub fn year_by_chinese_new_year(year: i32, month: u8, day: u8) -> Option<GanZhi> {
-    if !super::civil::is_valid_solar(year, month, day) {
-        return None;
-    }
-    let lunar = lunar_calendar::solar_to_lunar(Date::new(year, month, day))?;
-    Some(year_ganzhi(lunar.year))
+pub fn year_by_chinese_new_year(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
+    let date = Date::try_new(year, month, day)?;
+    let lunar = lunar_calendar::solar_to_lunar(date)?;
+    Ok(self::year(lunar.year))
 }
 
 /// 根据公历日期计算干支月。
@@ -537,42 +618,47 @@ pub fn year_by_chinese_new_year(year: i32, month: u8, day: u8) -> Option<GanZhi>
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 年份越界或日期非法时返回 `None`。
+/// 年份越界（超出 1900–3000）时返回
+/// [`CalendarError::YearOutOfRange`](crate::calendar::CalendarError::YearOutOfRange)，
+/// 日期非法时返回
+/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)。
 ///
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::ganzhi::month_ganzhi;
+/// use aurora_toolkit_core::calendar::CalendarError;
+/// use aurora_toolkit_core::calendar::ganzhi::month;
 ///
 /// // 2003-12-07 大雪，为甲子月
-/// let gz = month_ganzhi(2003, 12, 7).unwrap();
+/// let gz = month(2003, 12, 7).unwrap();
 /// assert_eq!(gz.as_chinese(), "甲子");
 /// // 2024-02-04 立春当天起为丙寅月
-/// let gz = month_ganzhi(2024, 2, 4).unwrap();
+/// let gz = month(2024, 2, 4).unwrap();
 /// assert_eq!(gz.as_chinese(), "丙寅");
-/// assert_eq!(month_ganzhi(2024, 2, 30), None);
+/// assert!(matches!(
+///     month(2024, 2, 30),
+///     Err(CalendarError::InvalidDate { .. })
+/// ));
 /// ```
-pub fn month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+pub fn month(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
     let term_month = solar_term::get_term_month(year, month, day)?;
 
-    // 立春之前仍属于上一干支年：公历 1 月以及立春前的 2 月需要把年份减 1。
-    // 注意不能只根据 term_month <= 2 判断，因为 12 月的子月同样返回 1，
-    // 但它仍属于当年的干支年。
-    let solar_year = if month <= 2 && term_month <= 2 {
+    // 立春之前仍属于上一干支年：公历 1 月以及立春前的 2 月（仍为丑月）需要把
+    // 年份减 1。12 月的子月同样属于子，但它仍属于当年的干支年。
+    let solar_year = if month == 1 || (month == 2 && term_month == EarthlyBranch::Chou) {
         i64::from(year) - 1
     } else {
         i64::from(year)
     };
 
-    // term_month 的取值：子月=1、丑月=2、寅月=3，……，亥月=12。
-    // 转为地支索引（子=0……亥=11），再以寅月为偏移 0 按五虎遁计算月干。
-    let branch_index = i64::from(term_month) - 1;
+    // 地支索引为子=0……亥=11；以寅月为偏移 0 按五虎遁计算月干。
+    let branch_index = i64::from(term_month.as_index());
     let branch_offset = (branch_index - 2).rem_euclid(12);
     let year_stem = (solar_year - 4).rem_euclid(10);
     let month_stem = (year_stem * 2 + 2 + branch_offset).rem_euclid(10);
-    Some(GanZhi::new(
+    Ok(GanZhi::new(
         HeavenlyStem::from_index(month_stem as i32),
-        EarthlyBranch::from_index(branch_index as i32),
+        term_month,
     ))
 }
 
@@ -588,34 +674,38 @@ pub fn month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
 /// - `month`：公历月份，取值 1–12；
 /// - `day`：公历日期，需为当月合法日期。
 ///
-/// 日期非法（包括年份为 0）时返回 `None`。
+/// 日期非法（包括年份为 0）时返回错误：年份为 0 返回
+/// [`CalendarError::InvalidYear`](crate::calendar::CalendarError::InvalidYear)，
+/// 其他非法日期返回
+/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)。
 ///
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::ganzhi::day_ganzhi;
+/// use aurora_toolkit_core::calendar::CalendarError;
+/// use aurora_toolkit_core::calendar::ganzhi::day;
 ///
-/// assert_eq!(day_ganzhi(2000, 1, 1).unwrap().as_chinese(), "戊午");
-/// assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
-/// assert_eq!(day_ganzhi(2024, 2, 30), None);
-/// assert_eq!(day_ganzhi(0, 1, 1), None);
+/// assert_eq!(day(2000, 1, 1).unwrap().as_chinese(), "戊午");
+/// assert_eq!(day(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+/// assert!(matches!(
+///     day(2024, 2, 30),
+///     Err(CalendarError::InvalidDate { .. })
+/// ));
+/// assert!(matches!(day(0, 1, 1), Err(CalendarError::InvalidYear { .. })));
 /// ```
-pub fn day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
-    if !super::civil::is_valid_solar(year, month, day) {
-        return None;
-    }
+pub fn day(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
+    let date = Date::try_new(year, month, day)?;
     let base_date = Date {
         year: 1,
         month: 1,
         day: 1,
     };
-    let date = Date { year, month, day };
     // 2000-01-01 为戊午（六十甲子索引 54）。
     // 按儒略历/格里高利历混合历法，从 1-01-01 到该日共 730121 天，且 730121 ≡ 41 (mod 60)，
     // 所以 1-01-01 的索引为 (54 - 41) mod 60 = 13。于是
     // index = (days_until(1-01-01) + 13) mod 60 = (days_until - 47) mod 60。
-    let index = base_date.days_until(date) - 47;
-    Some(ganzhi(index))
+    let index = base_date.days_until(date)? - 47;
+    Ok(ganzhi(index))
 }
 
 /// 根据小时计算时辰地支。
@@ -626,14 +716,14 @@ pub fn day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
 /// # 示例
 ///
 /// ```
-/// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, hour_zhi};
+/// use aurora_toolkit_core::calendar::ganzhi::{EarthlyBranch, hour_branch};
 ///
-/// assert_eq!(hour_zhi(23), EarthlyBranch::Zi);
-/// assert_eq!(hour_zhi(0), EarthlyBranch::Zi);
-/// assert_eq!(hour_zhi(1), EarthlyBranch::Chou);
-/// assert_eq!(hour_zhi(24), hour_zhi(0));
+/// assert_eq!(hour_branch(23), EarthlyBranch::Zi);
+/// assert_eq!(hour_branch(0), EarthlyBranch::Zi);
+/// assert_eq!(hour_branch(1), EarthlyBranch::Chou);
+/// assert_eq!(hour_branch(24), hour_branch(0));
 /// ```
-pub fn hour_zhi(hour: u8) -> EarthlyBranch {
+pub fn hour_branch(hour: u8) -> EarthlyBranch {
     let hour = hour % 24;
     let index = hour.div_ceil(2) % 12;
     EarthlyBranch::from_index(i32::from(index))
@@ -669,7 +759,7 @@ pub fn minute_quarter(hour: u8, minute: u8) -> Quarter {
 
 /// 根据小时和分钟计算时刻（时辰地支和刻）。
 ///
-/// 小时、分钟的范围以及越界取模规则见 [`hour_zhi`] 和 [`minute_quarter`]。
+/// 小时、分钟的范围以及越界取模规则见 [`hour_branch`] 和 [`minute_quarter`]。
 ///
 /// # 示例
 ///
@@ -683,7 +773,7 @@ pub fn minute_quarter(hour: u8, minute: u8) -> Quarter {
 /// assert_eq!(moment.as_pinyin(), "zishi yike");
 /// ```
 pub fn time_moment(hour: u8, minute: u8) -> Moment {
-    let h = hour_zhi(hour);
+    let h = hour_branch(hour);
     let quarter = minute_quarter(hour, minute);
     Moment::new(h, quarter)
 }
@@ -692,24 +782,26 @@ pub fn time_moment(hour: u8, minute: u8) -> Moment {
 mod tests {
     use super::*;
     use crate::calendar::civil::days_in_solar_month;
-    use crate::calendar::solar_term::{get_term_month, get_term_solar_date};
+    use crate::calendar::solar_term::{SolarTerm, get_term_month, get_term_solar_date};
 
-    /// 用独立于 `month_ganzhi` 的经典五虎遁公式计算期望值。
-    fn expected_month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi> {
+    /// 用独立于 `month` 的经典五虎遁公式计算期望值。
+    fn expected_month(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
         let term_month = get_term_month(year, month, day)?;
         // 立春之前仍属于上一干支年
-        let solar_year = if month <= 2 && term_month <= 2 {
-            year.checked_sub(1)?
+        let solar_year = if month == 1 || (month == 2 && term_month == EarthlyBranch::Chou) {
+            year.checked_sub(1).ok_or(CalendarError::Overflow {
+                operation: "expected_month",
+            })?
         } else {
             year
         };
         let year_stem = (i64::from(solar_year) - 4).rem_euclid(10);
-        let branch_index = i64::from(term_month) - 1; // 子=0、丑=1、寅=2……
+        let branch_index = i64::from(term_month.as_index()); // 子=0、丑=1、寅=2……
         let branch_offset = (branch_index - 2).rem_euclid(12); // 寅月为 0
         let month_stem = (year_stem * 2 + 2 + branch_offset).rem_euclid(10);
-        Some(GanZhi::new(
+        Ok(GanZhi::new(
             HeavenlyStem::from_index(month_stem as i32),
-            EarthlyBranch::from_index(branch_index as i32),
+            term_month,
         ))
     }
 
@@ -725,6 +817,7 @@ mod tests {
             let stem = HeavenlyStem::from_index(index as i32);
             assert_eq!(stem.as_chinese(), chinese);
             assert_eq!(stem.as_pinyin(), pinyin);
+            assert_eq!(stem.as_index(), index as u8);
         }
         assert_eq!(HeavenlyStem::from_index(-1), HeavenlyStem::Gui);
         assert_eq!(HeavenlyStem::from_index(10), HeavenlyStem::Jia);
@@ -739,6 +832,7 @@ mod tests {
             let branch = EarthlyBranch::from_index(index as i32);
             assert_eq!(branch.as_chinese(), chinese);
             assert_eq!(branch.as_pinyin(), pinyin);
+            assert_eq!(branch.as_index(), index as u8);
         }
         assert_eq!(EarthlyBranch::from_index(-1), EarthlyBranch::Hai);
         assert_eq!(EarthlyBranch::from_index(12), EarthlyBranch::Zi);
@@ -750,15 +844,24 @@ mod tests {
         let gz = GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Zi);
         assert_eq!(gz.as_chinese(), "甲子");
         assert_eq!(gz.as_pinyin(), "jiazi");
+        assert_eq!(gz.as_index(), Some(0));
 
         let gz = GanZhi::new(HeavenlyStem::Gui, EarthlyBranch::Hai);
         assert_eq!(gz.as_chinese(), "癸亥");
         assert_eq!(gz.as_pinyin(), "guihai");
+        assert_eq!(gz.as_index(), Some(59));
+        assert_eq!(
+            GanZhi::new(HeavenlyStem::Jia, EarthlyBranch::Chou).as_index(),
+            None
+        );
+        for index in 0..60 {
+            assert_eq!(ganzhi(index).as_index(), Some(index as u8));
+        }
     }
 
     /// 年干支：已知年份结果正确，60 年为一个周期，并覆盖 i32 最大值取模不溢出。
     #[test]
-    fn test_year_ganzhi() {
+    fn test_year() {
         let cases = [
             (1900, "庚子"),
             (1984, "甲子"),
@@ -768,16 +871,16 @@ mod tests {
             (2025, "乙巳"),
         ];
         for (year, expected) in cases {
-            assert_eq!(year_ganzhi(year).as_chinese(), expected);
+            assert_eq!(super::year(year).as_chinese(), expected);
         }
-        assert_eq!(year_ganzhi(2024).as_pinyin(), "jiachen");
-        assert_eq!(year_ganzhi(2024), year_ganzhi(2024 + 60));
-        assert_eq!(year_ganzhi(2024), year_ganzhi(2024 - 60));
-        assert_eq!(year_ganzhi(i32::MAX), year_ganzhi(i32::MAX - 60));
+        assert_eq!(super::year(2024).as_pinyin(), "jiachen");
+        assert_eq!(super::year(2024), super::year(2024 + 60));
+        assert_eq!(super::year(2024), super::year(2024 - 60));
+        assert_eq!(super::year(i32::MAX), super::year(i32::MAX - 60));
     }
 
     /// 立春年界：立春当天换岁、立春前属上一干支年，与农历年界的差异，
-    /// 以及非法日期、越界年份返回 `None`。
+    /// 以及非法日期、越界年份返回错误。
     #[test]
     fn test_year_by_lichun() {
         // 2024 年立春 2 月 4 日：立春前属癸卯年，立春起为甲辰年
@@ -791,18 +894,30 @@ mod tests {
         assert_eq!(year_by_lichun(2024, 12, 27).unwrap().as_chinese(), "甲辰");
         // 1984 年春节 2 月 2 日、立春 2 月 4 日：2 月 3 日按农历年界已入甲子年，
         // 按立春年界仍属癸亥年
-        assert_eq!(year_ganzhi(1984).as_chinese(), "甲子");
+        assert_eq!(year(1984).as_chinese(), "甲子");
         assert_eq!(year_by_lichun(1984, 2, 3).unwrap().as_chinese(), "癸亥");
         assert_eq!(year_by_lichun(1984, 2, 4).unwrap().as_chinese(), "甲子");
-        // 非法日期与越界年份返回 None
-        assert_eq!(year_by_lichun(2024, 2, 30), None);
-        assert_eq!(year_by_lichun(0, 1, 1), None);
-        assert_eq!(year_by_lichun(1899, 6, 1), None);
-        assert_eq!(year_by_lichun(3001, 6, 1), None);
+        // 非法日期与越界年份返回错误
+        assert!(matches!(
+            year_by_lichun(2024, 2, 30),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            year_by_lichun(0, 1, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
+        assert!(matches!(
+            year_by_lichun(1899, 6, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
+        assert!(matches!(
+            year_by_lichun(3001, 6, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
     }
 
     /// 农历年界（春节换年）：公历日期所属农历年的干支，春节前后分属不同农历年，
-    /// 与立春年界在年初的差异，以及非法日期、数据范围之外返回 `None`。
+    /// 与立春年界在年初的差异，以及非法日期、数据范围之外返回错误。
     #[test]
     fn test_year_by_chinese_new_year() {
         // 2024 年春节 2 月 10 日：此前属 2023 癸卯年，当日起属 2024 甲辰年
@@ -843,17 +958,29 @@ mod tests {
             year_by_chinese_new_year(1900, 1, 31).unwrap().as_chinese(),
             "庚子"
         );
-        // 非法日期与农历数据范围之外返回 None
-        assert_eq!(year_by_chinese_new_year(2024, 2, 30), None);
-        assert_eq!(year_by_chinese_new_year(0, 1, 1), None);
-        assert_eq!(year_by_chinese_new_year(1900, 1, 1), None);
-        assert_eq!(year_by_chinese_new_year(2101, 6, 1), None);
+        // 非法日期与农历数据范围之外返回错误
+        assert!(matches!(
+            year_by_chinese_new_year(2024, 2, 30),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            year_by_chinese_new_year(0, 1, 1),
+            Err(CalendarError::InvalidYear { .. })
+        ));
+        assert!(matches!(
+            year_by_chinese_new_year(1900, 1, 1),
+            Err(CalendarError::DateOutOfRange { .. })
+        ));
+        assert!(matches!(
+            year_by_chinese_new_year(2101, 6, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
     }
 
     /// 月干支分界：用节气交接日前后的已知日期验证干支月切换，
-    /// 并检查非法日期及 1900–3000 年范围之外的输入返回 `None`。
+    /// 并检查非法日期及 1900–3000 年范围之外的输入返回错误。
     #[test]
-    fn test_month_ganzhi_known_dates() {
+    fn test_month_known_dates() {
         let cases = [
             (2003, 12, 6, "癸亥"),
             (2003, 12, 7, "甲子"),
@@ -868,8 +995,8 @@ mod tests {
         ];
         for (year, month, day, expected) in cases {
             assert_eq!(
-                month_ganzhi(year, month, day).map(|gz| gz.as_chinese()),
-                Some(expected.to_string()),
+                super::month(year, month, day).map(|gz| gz.as_chinese()),
+                Ok(expected.to_string()),
                 "{}-{:02}-{:02} 干支月错误",
                 year,
                 month,
@@ -877,23 +1004,45 @@ mod tests {
             );
         }
 
-        assert_eq!(month_ganzhi(2024, 0, 1), None);
-        assert_eq!(month_ganzhi(2024, 13, 1), None);
-        assert_eq!(month_ganzhi(2024, 2, 30), None);
-        assert_eq!(month_ganzhi(2023, 2, 29), None);
-        assert_eq!(month_ganzhi(1899, 1, 1), None);
-        assert_eq!(month_ganzhi(3001, 1, 1), None);
+        assert!(matches!(
+            month(2024, 0, 1),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            month(2024, 13, 1),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            month(2024, 2, 30),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            month(2023, 2, 29),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            month(1899, 1, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
+        assert!(matches!(
+            month(3001, 1, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
     }
 
     /// 全范围月干支：遍历 1900–3000 年每个月，在月初、月末、节气交接日
     /// 及其前一日，与独立的节气月期望值交叉验证。
     #[test]
-    fn test_month_ganzhi_all_supported_years() {
+    fn test_month_all_supported_years() {
         for year in 1900..=3000 {
             for month in 1..=12u8 {
                 let first_term_index = month * 2 - 1;
-                let first_term = get_term_solar_date(year, first_term_index)
-                    .unwrap_or_else(|| panic!("{} 年 {} 月的节气日期不存在", year, month));
+                let first_term = get_term_solar_date(
+                    year,
+                    SolarTerm::from_index(first_term_index)
+                        .expect("公历月份对应的节气序号应在 1–24 内"),
+                )
+                .unwrap_or_else(|_| panic!("{} 年 {} 月的节气日期不存在", year, month));
                 let last_day = days_in_solar_month(year, month);
                 let mut days = vec![1, last_day, first_term.day];
                 if first_term.day > 1 {
@@ -901,12 +1050,15 @@ mod tests {
                 }
 
                 for day in days {
-                    let expected = expected_month_ganzhi(year, month, day).unwrap_or_else(|| {
-                        panic!("{} 年 {} 月 {} 日无法计算期望干支月", year, month, day)
+                    let expected = expected_month(year, month, day).unwrap_or_else(|error| {
+                        panic!(
+                            "{} 年 {} 月 {} 日无法计算期望干支月：{error}",
+                            year, month, day
+                        )
                     });
                     assert_eq!(
-                        month_ganzhi(year, month, day),
-                        Some(expected),
+                        super::month(year, month, day),
+                        Ok(expected),
                         "{} 年 {} 月 {} 日干支月不一致",
                         year,
                         month,
@@ -918,38 +1070,59 @@ mod tests {
     }
 
     /// 日干支：已知日期结果、60 日周期、跨 1582 年改历的连贯性（10-04 癸酉、
-    /// 10-15 甲戌、缺失日为 None）、非法日期及 i32 极值不 panic。
+    /// 10-15 甲戌、缺失日为非法日期）、非法日期及 i32 极值不 panic。
     #[test]
-    fn test_day_ganzhi() {
+    fn test_day() {
         // 1-01-01 是丁丑（索引 13）；到 2000-01-01 的 730121 天 ≡ 41 mod 60，
         // 13 + 41 = 54，即戊午。
-        assert_eq!(day_ganzhi(1, 1, 1).unwrap().as_chinese(), "丁丑");
-        assert_eq!(day_ganzhi(2000, 1, 1).unwrap().as_chinese(), "戊午");
-        assert_eq!(day_ganzhi(2024, 2, 9).unwrap().as_chinese(), "癸卯");
-        assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+        assert_eq!(day(1, 1, 1).unwrap().as_chinese(), "丁丑");
+        assert_eq!(day(2000, 1, 1).unwrap().as_chinese(), "戊午");
+        assert_eq!(day(2024, 2, 9).unwrap().as_chinese(), "癸卯");
+        assert_eq!(day(2024, 2, 10).unwrap().as_chinese(), "甲辰");
 
         // 1582-10-04 的下一天是 1582-10-15，日干支随之连续：
         // 2000-01-01 为戊午（索引 54），向前 152385 天（≡ 45 mod 60）
         // 得 1582-10-04 为癸酉（索引 9），1582-10-15 为甲戌（索引 10）。
-        assert_eq!(day_ganzhi(1582, 10, 4).unwrap().as_chinese(), "癸酉");
-        assert_eq!(day_ganzhi(1582, 10, 15).unwrap().as_chinese(), "甲戌");
+        assert_eq!(day(1582, 10, 4).unwrap().as_chinese(), "癸酉");
+        assert_eq!(day(1582, 10, 15).unwrap().as_chinese(), "甲戌");
         for day in 5..=14 {
-            assert_eq!(day_ganzhi(1582, 10, day), None);
+            assert!(matches!(
+                super::day(1582, 10, day),
+                Err(CalendarError::InvalidDate { .. })
+            ));
         }
 
         // 60 天为一个周期；2000 年是闰年，1 月 1 日到 3 月 1 日相差 60 天
-        assert_eq!(day_ganzhi(2000, 1, 1), day_ganzhi(2000, 3, 1));
+        assert_eq!(day(2000, 1, 1), day(2000, 3, 1));
 
-        assert_eq!(day_ganzhi(2024, 0, 1), None);
-        assert_eq!(day_ganzhi(2024, 13, 1), None);
-        assert_eq!(day_ganzhi(2024, 2, 0), None);
-        assert_eq!(day_ganzhi(2024, 2, 30), None);
-        assert_eq!(day_ganzhi(2023, 2, 29), None);
-        assert_eq!(day_ganzhi(2024, 4, 31), None);
+        assert!(matches!(
+            day(2024, 0, 1),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            day(2024, 13, 1),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            day(2024, 2, 0),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            day(2024, 2, 30),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            day(2023, 2, 29),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            day(2024, 4, 31),
+            Err(CalendarError::InvalidDate { .. })
+        ));
 
         // 极端年份也不能因 i32 截断或计算溢出导致 panic
-        assert!(day_ganzhi(i32::MAX, 12, 31).is_some());
-        assert!(day_ganzhi(i32::MIN, 1, 1).is_some());
+        assert!(day(i32::MAX, 12, 31).is_ok());
+        assert!(day(i32::MIN, 1, 1).is_ok());
     }
 
     /// 刻的索引与名称：每时辰八刻，索引 0–7 及负数/越界循环取模，
@@ -966,6 +1139,7 @@ mod tests {
             let quarter = Quarter::from_index(index as i32);
             assert_eq!(quarter.as_chinese(), chinese);
             assert_eq!(quarter.as_pinyin(), pinyin);
+            assert_eq!(quarter.as_index(), index as u8);
         }
         assert_eq!(Quarter::from_index(0), Quarter::Q1);
         assert_eq!(Quarter::from_index(7), Quarter::Q8);
@@ -976,7 +1150,7 @@ mod tests {
     /// 时辰地支：0–23 时各时辰的对应关系（两小时一支，子时跨 23 点和 0 点），
     /// 以及小时数按 24 取模。
     #[test]
-    fn test_hour_zhi() {
+    fn test_hour_branch() {
         let cases = [
             (0, EarthlyBranch::Zi),
             (1, EarthlyBranch::Chou),
@@ -1004,10 +1178,10 @@ mod tests {
             (23, EarthlyBranch::Zi),
         ];
         for (hour, expected) in cases {
-            assert_eq!(hour_zhi(hour), expected, "{} 时对应的时辰错误", hour);
+            assert_eq!(hour_branch(hour), expected, "{} 时对应的时辰错误", hour);
         }
-        assert_eq!(hour_zhi(24), hour_zhi(0));
-        assert_eq!(hour_zhi(255), hour_zhi(15));
+        assert_eq!(hour_branch(24), hour_branch(0));
+        assert_eq!(hour_branch(255), hour_branch(15));
     }
 
     /// 时辰内的刻：0–59 分钟按每 15 分钟一刻分成八刻，
@@ -1054,8 +1228,17 @@ mod tests {
     /// 也不能接受 0 年（包括儒略历闰日 0-02-29）。
     #[test]
     fn test_year_zero_is_invalid() {
-        assert_eq!(month_ganzhi(0, 1, 1), None);
-        assert_eq!(day_ganzhi(0, 1, 1), None);
-        assert_eq!(day_ganzhi(0, 2, 29), None);
+        assert!(matches!(
+            month(0, 1, 1),
+            Err(CalendarError::YearOutOfRange { .. })
+        ));
+        assert!(matches!(
+            day(0, 1, 1),
+            Err(CalendarError::InvalidYear { .. })
+        ));
+        assert!(matches!(
+            day(0, 2, 29),
+            Err(CalendarError::InvalidYear { .. })
+        ));
     }
 }

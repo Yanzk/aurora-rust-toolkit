@@ -19,8 +19,9 @@ cargo add aurora-toolkit-core
 
 可恢复错误使用模块级错误枚举，而不是 `String` 或 `Box<dyn Error>`。目前
 `BitMapError`、`SystemUuidError`、`MachineSerialError`、`SnowflakeError`、
-日历 ISO 解析共用的 `IsoError` 以及编码解码共用的 `DecodeError` 均实现
-`std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播。其中
+日历 ISO 解析共用的 `IsoError`、日历计算的 `CalendarError` 以及编码解码共用的
+`DecodeError` 均实现 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播；
+`IsoError` 可通过 `From<IsoError>` 转换为 `CalendarError`。其中
 `DecodeError` 通过 `EncodingKind` 区分 Base16、Base58、Base62、Base64、Base64Url、Base64Mime 等编码格式：
 
 ```rust
@@ -415,6 +416,17 @@ assert_eq!(decode_bytes("Zm9v\r\nYmFy"), Ok(b"foobar".to_vec()));
 assert_eq!(decode_bytes("Zg =="), Ok(b"f".to_vec()));
 ```
 
+### `calendar` — 支持范围
+
+日历模块内不同子功能的数据范围不同：
+
+| 功能 | 支持范围 |
+| --- | --- |
+| 公历日期、时刻与日期时间（`Date` / `Time` / `DateTime`） | `i32` 年份（年份 0 除外） |
+| 农历换算（`lunar_calendar`） | 公历 1900-01-31 至 2100-12-31 |
+| 节气查询、节气月与立春换年（`solar_term` / `year_by_lichun`） | 公历 1900-01-01 至 3000-12-31 |
+| 农历年份数字 `year`、生肖 `lunar_year_animal` | 任意 `i32` |
+
 ### `calendar::date` — 儒略历/格里高利历混合日期
 
 `calendar::date::Date` 以常见的 `year` / `month` / `day` 输入日期，底层按历史上实际
@@ -430,30 +442,41 @@ assert_eq!(decode_bytes("Zg =="), Ok(b"f".to_vec()));
 - `Date::is_valid()` 判断日期是否合法，非法月份、日号、年份 0 以及改历空档均返回
   `false`；
 - `Date::new(year, month, day)` 原样构造日期但不校验；`Date::try_new(year, month, day)`
-  校验后返回 `Option<Date>`，非法日期返回 `None`；
+  校验后返回 `CalendarResult<Date>`，非法月份、日号或改历空档返回
+  `CalendarError::InvalidDate`，年份 0 返回 `CalendarError::InvalidYear`；
 - `Date::parse_iso(&str)` 与 `Date::format_iso()` 使用统一的 ISO 8601 扩展格式：
   解析支持四位年份或 `+`/`-` 后跟至少四位数字的扩展年份（如 `-0001`、`+10000`），
   格式或年份范围不合法返回 `IsoError::InvalidFormat`，形式正确但日期不存在返回
-  `IsoError::InvalidDate`；`format_iso` 对非法日期返回 `None`。`IsoError` 实现
+  `IsoError::InvalidDate`；`format_iso` 对非法日期返回 `CalendarError`。`IsoError` 实现
   `Display + std::error::Error`；`Date` 另实现 `FromStr`（规则与 `parse_iso`
-  相同），支持 `"2024-02-29".parse::<Date>()` 与 `T: FromStr` 泛型约束；
-- `days_until` 返回两个合法日期之间在混合历下实际相差的天数；该接口不校验输入，
-  调用方应先保证日期合法；
-- 日干支 `calendar::ganzhi::day_ganzhi` 同样按这套混合历的连续日序计算。
+  相同），支持 `"2024-02-29".parse::<Date>()` 与 `T: FromStr` 泛型约束；`IsoError`
+  可通过 `From<IsoError>` 转换为 `CalendarError`；
+- `days_until` 返回两个合法日期之间在混合历下实际相差的天数（`CalendarResult<i64>`）；
+  任一日期非法时返回相应的 `CalendarError`；
+- `add_days` / `add_weeks` / `add_months` / `add_years`、`weekday`、`day_of_year`、
+  `week_of_year` 与 `Weekday::from_index` 均返回 `CalendarResult`；日期运算溢出返回
+  `CalendarError::Overflow`，结果落入年份 0 返回 `CalendarError::InvalidYear`；
+- 日干支 `calendar::ganzhi::day` 同样按这套混合历的连续日序计算。
 
 ```rust
-use aurora_toolkit_core::calendar::{date::Date, IsoError};
+use aurora_toolkit_core::calendar::{date::Date, CalendarError, IsoError};
 
 let previous = Date { year: 1582, month: 10, day: 4 };
 assert!(previous.is_valid());
-assert_eq!(Date::try_new(1582, 10, 4), Some(previous));
-assert_eq!(Date::try_new(1582, 10, 10), None);
+assert_eq!(Date::try_new(1582, 10, 4), Ok(previous));
+assert_eq!(
+    Date::try_new(1582, 10, 10),
+    Err(CalendarError::InvalidDate { year: 1582, month: 10, day: 10 })
+);
 assert!(!Date { year: 1582, month: 10, day: 10 }.is_valid());
 assert_eq!(
     previous.add_days(1),
-    Some(Date { year: 1582, month: 10, day: 15 })
+    Ok(Date { year: 1582, month: 10, day: 15 })
 );
-assert_eq!(Date { year: 1582, month: 10, day: 10 }.add_days(0), None);
+assert_eq!(
+    Date { year: 1582, month: 10, day: 10 }.add_days(0),
+    Err(CalendarError::InvalidDate { year: 1582, month: 10, day: 10 })
+);
 assert_eq!(
     Date::parse_iso("2024-02-29"),
     Ok(Date::new(2024, 2, 29))
@@ -464,8 +487,8 @@ assert!(matches!(
     Err(IsoError::InvalidDate)
 ));
 assert_eq!(
-    Date::new(2024, 2, 29).format_iso().as_deref(),
-    Some("2024-02-29")
+    Date::new(2024, 2, 29).format_iso().unwrap(),
+    "2024-02-29"
 );
 ```
 
@@ -479,16 +502,21 @@ assert_eq!(
   `HH:MM:SS.mmm`（时、分、秒各两位，毫秒固定三位，毫秒为 0 也保留 `.000`）；
   解析另接受省略毫秒的 `HH:MM:SS`（按 0 处理）。解析格式不合法返回
   `IsoError::InvalidFormat`，字段越界返回 `IsoError::InvalidTime`。
-  `format_iso` 对非法时刻返回 `None`，输出可被 `parse_iso` 无损解析；两者均不包含
+  `format_iso` 对非法时刻返回 `CalendarError::InvalidTime`，输出可被 `parse_iso`
+  无损解析；两者均不包含
   日期、时区或 `Z` 后缀。`Time` 另实现 `FromStr`（规则与 `parse_iso` 相同），
   支持 `"10:30:00".parse::<Time>()` 与 `T: FromStr` 泛型约束；
-- `Time::from_hms(hour, minute, second)` 按整秒构造，毫秒固定为 0，越界返回 `None`；
-- `Time::from_hms_millis(...)` 从时分秒毫秒构造合法时刻，越界返回 `None`；
+- `Time::from_hms(hour, minute, second)` 按整秒构造，毫秒固定为 0，越界返回
+  `CalendarError::InvalidTime`；
+- `Time::from_hms_millis(...)` 从时分秒毫秒构造合法时刻，越界返回
+  `CalendarError::InvalidTime`；
 - `Time::from_millis_of_day(millis)` 把 `0..86_400_000` 的日内毫秒数转换为时刻，
-  越界返回 `None`；
-- `Time::millis_of_day()` 返回从 `00:00:00.000` 起的毫秒数，字段非法时返回 `None`；
-- `Time::millis_until(other)` 返回 `other - self` 的精确毫秒差（`Option<i128>`），
-  字段非法时返回 `None`；它只表示同一天内的时间差，不处理跨午夜；
+  越界返回 `CalendarError::ValueOutOfRange`；
+- `Time::millis_of_day()` 返回从 `00:00:00.000` 起的毫秒数，字段非法时返回
+  `CalendarError::InvalidTime`；
+- `Time::millis_until(other)` 返回 `other - self` 的精确毫秒差
+  （`CalendarResult<i128>`），字段非法时返回 `CalendarError::InvalidTime`；
+  它只表示同一天内的时间差，不处理跨午夜；
 - `seconds_until(other)` / `minutes_until(other)` / `hours_until(other)` 将毫秒差
   换算为完整单位，向零截断，不足一个单位的余数丢弃；
 - `Time::add_hours(hours)`、`Time::add_minutes(minutes)`、`Time::add_seconds(seconds)`
@@ -497,20 +525,24 @@ assert_eq!(
 - 不处理时区、夏令时或闰秒，`second` 不接受 60。
 
 ```rust
+use aurora_toolkit_core::calendar::CalendarError;
 use aurora_toolkit_core::calendar::time::Time;
 
 let start = Time::from_hms(9, 30, 0).unwrap();
 let end = Time::from_hms_millis(10, 0, 0, 250).unwrap();
-assert_eq!(end.millis_of_day(), Some(36_000_250));
-assert_eq!(start.millis_until(end), Some(1_800_250));
-assert_eq!(start.seconds_until(end), Some(1_800));
-assert_eq!(start.minutes_until(end), Some(30));
-assert_eq!(start.hours_until(end), Some(0));
-assert_eq!(start.add_minutes(45).millis_of_day(), Some(36_900_000));
-assert_eq!(end.format_iso().as_deref(), Some("10:00:00.250"));
+assert_eq!(end.millis_of_day(), Ok(36_000_250));
+assert_eq!(start.millis_until(end), Ok(1_800_250));
+assert_eq!(start.seconds_until(end), Ok(1_800));
+assert_eq!(start.minutes_until(end), Ok(30));
+assert_eq!(start.hours_until(end), Ok(0));
+assert_eq!(start.add_minutes(45).millis_of_day(), Ok(36_900_000));
+assert_eq!(end.format_iso().unwrap(), "10:00:00.250");
 assert_eq!(Time::parse_iso("10:00:00.250").unwrap(), end);
 assert_eq!("10:00:00.250".parse::<Time>().unwrap(), end);
-assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
+assert_eq!(
+    Time::from_hms_millis(24, 0, 0, 0),
+    Err(CalendarError::InvalidTime { hour: 24, minute: 0, second: 0, millisecond: 0 })
+);
 ```
 
 ### `calendar::datetime` — 混合历日期时间
@@ -520,7 +552,9 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
 校验日期与时刻。
 
 - `DateTime::new(date, time)` 原样保存但不校验；`DateTime::try_new(date, time)`
-  校验两部分都合法后才构造；
+  校验两部分都合法后才构造，日期或时刻非法时返回对应的
+  `CalendarError::InvalidDate` / `CalendarError::InvalidYear` /
+  `CalendarError::InvalidTime`；
 - `DateTime::from_ymd(year, month, day)` 构造当天 `00:00:00.000`；
   `from_ymd_hms(...)` 按整秒构造，`from_ymd_hms_millis(...)` 完整构造到毫秒；
 - `date()` / `time()` 分别取得日期和时刻；
@@ -528,7 +562,7 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
   扩展格式 `YYYY-MM-DDTHH:MM:SS[.mmm]`，日期与时刻之间必须是大写 `T`，三位
   毫秒可省略（按 0 处理），且不接受时区偏移或 `Z`。格式、日期、时刻错误分别返回
   `IsoError::InvalidFormat`、`IsoError::InvalidDate`、`IsoError::InvalidTime`；
-  `format_iso` 对非法日期时间返回 `None`。`0001`–`9999` 使用四位年份，其他合法
+  `format_iso` 对非法日期时间返回 `CalendarError`。`0001`–`9999` 使用四位年份，其他合法
   年份使用带符号扩展年份（如 `-0001`、`+10000`），输出可被 `parse_iso` 无损解析；
   `DateTime` 另实现 `FromStr`：`"2024-12-27 10:30:00".parse::<DateTime>()` 这类
   空格分隔的实用写法也能解析（`parse_iso` 的超集，不接受小写 `t`）；
@@ -538,7 +572,8 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
   沿时间线移动并在跨过午夜时自动进退位日期；1582-10-04 加 1 小时得到
   1582-10-15 的同一时刻加 1 小时，而不是 10-05；
 - `millis_until(other)` 返回 `other - self` 的精确毫秒差，考虑混合历的连续日数，
-  非法输入返回 `None`；整个年份范围的结果用 `i128` 表示，避免 `i64` 溢出；
+  非法输入返回 `CalendarError`；整个年份范围的结果用 `i128` 表示，避免 `i64` 溢出，
+  溢出时返回 `CalendarError::Overflow`；
 - `seconds_until(other)` / `minutes_until(other)` / `hours_until(other)` /
   `whole_days_until(other)` 将毫秒差换算为完整单位并向零截断；`whole_days_until`
   按实际经过的 24 小时计数，不等于日期字段差（日期差请用
@@ -548,9 +583,10 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
   UTC 解释的民用时间，不随系统时区变化；`unix_seconds()` / `unix_millis()` 则把
   字段按 UTC 解释并返回相应的 Unix 时间戳。`unix_seconds` 对带毫秒的值向负无穷
   取整（如 1969-12-31 23:59:59.999 返回 -1）。`unix_seconds` 可表示完整 `i32`
-  年份范围；`unix_millis` 返回 `Option<i64>`，超出 `i64` 毫秒范围的合法日期会
-  返回 `None`。日期时间非法、对应年份 0 或时间戳超出可表示范围时返回 `None`；
-- 每个运算接口在输入非法、结果落入年份 0 或超出可表示范围时返回 `None`；
+  年份范围；`unix_millis` 返回 `CalendarResult<i64>`，超出 `i64` 毫秒范围的合法日期
+  返回 `CalendarError::Overflow`。日期时间非法、对应年份 0 或时间戳超出可表示范围时
+  返回相应的 `CalendarError`；
+- 每个运算接口在输入非法、结果落入年份 0 或超出可表示范围时返回 `CalendarError`；
 - 派生的比较按日期后时刻排序，对合法日期时间等价于先后顺序；
 - 不处理时区、夏令时或闰秒，一天固定为 24 小时；Unix 时间戳转换固定按 UTC
   解释，不读取系统本地时区，同一时刻在所有时区的 Unix 时间戳都相同。
@@ -561,12 +597,12 @@ use aurora_toolkit_core::calendar::datetime::DateTime;
 let start = DateTime::from_ymd_hms(2024, 2, 28, 23, 30, 0).unwrap();
 let next = start.add_hours(1).unwrap();
 assert_eq!(next, DateTime::from_ymd_hms(2024, 2, 29, 0, 30, 0).unwrap());
-assert_eq!(start.millis_until(next), Some(3_600_000));
-assert_eq!(start.seconds_until(next), Some(3_600));
-assert_eq!(start.minutes_until(next), Some(60));
-assert_eq!(start.hours_until(next), Some(1));
-assert_eq!(start.whole_days_until(next), Some(0));
-assert_eq!(next.format_iso().as_deref(), Some("2024-02-29T00:30:00.000"));
+assert_eq!(start.millis_until(next), Ok(3_600_000));
+assert_eq!(start.seconds_until(next), Ok(3_600));
+assert_eq!(start.minutes_until(next), Ok(60));
+assert_eq!(start.hours_until(next), Ok(1));
+assert_eq!(start.whole_days_until(next), Ok(0));
+assert_eq!(next.format_iso().unwrap(), "2024-02-29T00:30:00.000");
 assert_eq!(
     DateTime::parse_iso("2024-02-29T00:30:00.000").unwrap(),
     next
@@ -576,7 +612,7 @@ assert_eq!("2024-02-29 00:30:00".parse::<DateTime>().unwrap(), next);
 let before_reform = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
 assert_eq!(
     before_reform.add_seconds(1),
-    Some(DateTime::from_ymd_hms(1582, 10, 15, 0, 0, 0).unwrap())
+    Ok(DateTime::from_ymd_hms(1582, 10, 15, 0, 0, 0).unwrap())
 );
 
 assert_eq!(
@@ -587,7 +623,7 @@ assert_eq!(
     DateTime::from_unix_seconds(-12_219_379_200).unwrap(),
     DateTime::from_ymd(1582, 10, 4).unwrap()
 );
-assert_eq!(before_reform.unix_seconds(), Some(-12_219_292_801));
+assert_eq!(before_reform.unix_seconds(), Ok(-12_219_292_801));
 ```
 
 ### `calendar::lunar_calendar` — 农历日期计算
@@ -598,16 +634,20 @@ assert_eq!(before_reform.unix_seconds(), Some(-12_219_292_801));
 - 日期类型：`calendar::date::Date`（公历日期，`year` / `month` / `day`，年份为 `i32`，
   不限于 1900–2100；按上一节的儒略历/格里高利历混合历解释）与 `LunarDate`
   （农历，额外带 `is_leap_month` 表示是否为闰月）；
-- 换算函数：`solar_to_lunar(solar)` 返回 `Option<LunarDate>`，
-  `lunar_to_solar(lunar)` 返回 `Option<Date>`；
+- 换算函数：`solar_to_lunar(solar)` 返回 `CalendarResult<LunarDate>`，
+  `lunar_to_solar(lunar)` 返回 `CalendarResult<Date>`；
 - 中文名称辅助函数：`lunar_day_cn_name(day)`、`lunar_month_cn_name(month)`、
-  `lunar_year_animal(year)`，分别返回农历日期、月份名称和十二生肖；
+  `lunar_year_animal(year)`，前两者返回 `CalendarResult<String>`，生肖返回
+  `&'static str`；
 - 月份名称实例方法：`LunarDate::as_month_chinese()` 调用 `lunar_month_cn_name`，
   并在闰月时自动添加“闰”前缀；
 - 日期名称实例方法：`LunarDate::as_day_chinese()` 调用 `lunar_day_cn_name`，
   返回“初一”至“三十”；
 - 支持范围：公历 1900-01-31（农历 1900 年正月初一）至 2100-12-31；
-  日期非法、早于基准日或超出农历表范围时返回 `None`。
+  公历日期非法返回 `CalendarError::InvalidDate` / `CalendarError::InvalidYear`，
+  年份超出农历表返回 `CalendarError::YearOutOfRange`，早于基准日或换算结果超出
+  支持范围返回 `CalendarError::DateOutOfRange`，农历日期不存在返回
+  `CalendarError::InvalidLunarDate`。
 
 ```rust
 use aurora_toolkit_core::calendar::date::Date;
@@ -615,31 +655,31 @@ use aurora_toolkit_core::calendar::lunar_calendar::{
     lunar_day_cn_name, lunar_month_cn_name, lunar_year_animal, solar_to_lunar, LunarDate,
 };
 
-let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 });
+let lunar = solar_to_lunar(Date { year: 2024, month: 2, day: 10 }).unwrap();
 assert_eq!(
     lunar,
-    Some(LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false })
+    LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false }
 );
 
 // 闰月：`month` 表示被闰的月份，`is_leap_month` 标记它是闰月
-let leap = solar_to_lunar(Date { year: 2023, month: 3, day: 22 });
+let leap = solar_to_lunar(Date { year: 2023, month: 3, day: 22 }).unwrap();
 assert_eq!(
     leap,
-    Some(LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true })
+    LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true }
 );
 
 // 农历日期、月份和生肖的中文名称
-assert_eq!(lunar_day_cn_name(1).as_deref(), Some("初一"));
-assert_eq!(lunar_month_cn_name(12).as_deref(), Some("十二月"));
-assert_eq!(lunar_year_animal(2024).as_deref(), Some("龙"));
+assert_eq!(lunar_day_cn_name(1).unwrap(), "初一");
+assert_eq!(lunar_month_cn_name(12).unwrap(), "十二月");
+assert_eq!(lunar_year_animal(2024), "龙");
 
 // LunarDate 的月份名称方法会自动处理闰月前缀
 let leap_month = LunarDate { year: 2023, month: 2, day: 1, is_leap_month: true };
-assert_eq!(leap_month.as_month_chinese().as_deref(), Some("闰二月"));
+assert_eq!(leap_month.as_month_chinese().unwrap(), "闰二月");
 
 // LunarDate 的日期名称方法
 let first_day = LunarDate { year: 2024, month: 1, day: 1, is_leap_month: false };
-assert_eq!(first_day.as_day_chinese().as_deref(), Some("初一"));
+assert_eq!(first_day.as_day_chinese().unwrap(), "初一");
 ```
 
 实现说明：
@@ -655,36 +695,46 @@ assert_eq!(first_day.as_day_chinese().as_deref(), Some("初一"));
 数据表使用十六进制编码，每 5 个字符对应连续两个月内的 4 个节气日期。
 
 - 节气枚举：`solar_term::SolarTerm`，提供 `from_index`、`as_index`、`as_chinese`、
-  `as_pinyin`；
-- 查询节气：`solar_term::get_solar_term(year, month, day) -> Option<SolarTerm>`；
-- 查询函数：`solar_term::get_solar_term_name(year, month, day) -> Option<&'static str>`；
-- 查询节气日期：`solar_term::get_term_solar_date(year, term_index) -> Option<Date>`，
-  `term_index` 取 1–24（小寒=1、大寒=2、立春=3、……、冬至=24）；
-- 查询节气月序：`solar_term::get_term_month(year, month, day) -> Option<u8>`，
-  以每个公历月的第一个节气（节）当天为分界，返回 1–12 的节气月序（子月=1、丑月=2、寅月=3、……、亥月=12），
+  `as_pinyin`，其中 `from_index` 返回 `CalendarResult<SolarTerm>`；
+- 查询节气：`solar_term::get_solar_term(year, month, day) -> CalendarResult<Option<SolarTerm>>`；
+- 查询函数：`solar_term::get_solar_term_name(year, month, day) -> CalendarResult<Option<&'static str>>`；
+- 查询节气日期：`solar_term::get_term_solar_date(year, term) -> CalendarResult<Date>`，
+  `term` 为要查询的 `SolarTerm`；如只有数字序号，先用
+  `SolarTerm::from_index(1..=24)` 转换（小寒=1、大寒=2、立春=3、……、冬至=24）；
+- 查询节气月地支：`solar_term::get_term_month(year, month, day) -> CalendarResult<EarthlyBranch>`，
+  以每个公历月的第一个节气（节）当天为分界，返回节气月对应的地支（子月为 `EarthlyBranch::Zi`、
+  丑月为 `EarthlyBranch::Chou`、……、亥月为 `EarthlyBranch::Hai`），
   不是公历或农历月份；只按日期分界，不区分交节的具体时刻；
 - 支持范围：公历 1900-01-01 至 3000-12-31；
-- 年份越界或日期非法时返回 `None`；`get_solar_term`、`get_solar_term_name` 在当天不是节气时也返回 `None`。
+- 年份越界返回 `CalendarError::YearOutOfRange`，日期非法返回
+  `CalendarError::InvalidDate`，`SolarTerm::from_index` 的节气序号越界返回
+  `CalendarError::IndexOutOfRange`；
+  `get_solar_term`、`get_solar_term_name` 在当天不是节气时返回 `Ok(None)`。
 
 ```rust
 use aurora_toolkit_core::calendar::date::Date;
+use aurora_toolkit_core::calendar::ganzhi::EarthlyBranch;
+use aurora_toolkit_core::calendar::CalendarError;
 use aurora_toolkit_core::calendar::solar_term::{
     get_solar_term, get_solar_term_name, get_term_month, get_term_solar_date, SolarTerm,
 };
 
-assert_eq!(get_solar_term(2024, 2, 4), Some(SolarTerm::LiChun));
+assert_eq!(get_solar_term(2024, 2, 4).unwrap(), Some(SolarTerm::LiChun));
 assert_eq!(SolarTerm::LiChun.as_chinese(), "立春");
 assert_eq!(SolarTerm::LiChun.as_pinyin(), "lichun");
-assert_eq!(get_solar_term_name(2024, 2, 4), Some("立春"));
-assert_eq!(get_solar_term_name(2024, 2, 5), None);
-assert_eq!(get_solar_term_name(2101, 1, 5), Some("小寒"));
-assert_eq!(get_solar_term_name(3001, 1, 5), None);
+assert_eq!(get_solar_term_name(2024, 2, 4).unwrap(), Some("立春"));
+assert_eq!(get_solar_term_name(2024, 2, 5).unwrap(), None);
+assert_eq!(get_solar_term_name(2101, 1, 5).unwrap(), Some("小寒"));
 assert_eq!(
-    get_term_solar_date(2024, 3),
-    Some(Date { year: 2024, month: 2, day: 4 })
+    get_term_month(3001, 1, 5),
+    Err(CalendarError::YearOutOfRange { year: 3001, min: 1900, max: 3000 })
 );
-assert_eq!(get_term_month(2024, 2, 3), Some(2));
-assert_eq!(get_term_month(2024, 2, 4), Some(3));
+assert_eq!(
+    get_term_solar_date(2024, SolarTerm::LiChun).unwrap(),
+    Date { year: 2024, month: 2, day: 4 }
+);
+assert_eq!(get_term_month(2024, 2, 3).unwrap(), EarthlyBranch::Chou);
+assert_eq!(get_term_month(2024, 2, 4).unwrap(), EarthlyBranch::Yin);
 ```
 
 实现说明：
@@ -700,41 +750,47 @@ assert_eq!(get_term_month(2024, 2, 4), Some(3));
 
 - 干支类型：`HeavenlyStem`（十天干）、`EarthlyBranch`（十二地支）、
   `GanZhi`（干支组合），均支持 `as_chinese()` 与 `as_pinyin()`；
-- 干支年（农历年界）：`year_ganzhi(year: i32) -> GanZhi`，按农历正月初一换年，
-  用于黄历、生肖等日常民俗与官方农历，支持任意 `i32` 年份；
-- 干支年（农历年界·按日期）：`year_by_chinese_new_year(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+- 干支年（农历年份数字）：`year(year: i32) -> GanZhi`，按农历年份数字换算干支，
+  支持任意 `i32` 年份，结果以 60 年为一个周期；本函数不处理具体日期边界，
+  需要按公历日期求农历年界或立春年界的干支时，请使用下面两个函数；
+- 干支年（农历年界·按日期）：`year_by_chinese_new_year(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi>`，
   入参为公历日期，先换算所属农历年（春节换年）再取该农历年的干支；依赖 1900–2100
-  年农历表（公历 1900-01-31 至 2100-12-31），日期非法或超出数据范围时返回 `None`；
-- 干支年（立春年界）：`year_by_lichun(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  年农历表（公历 1900-01-31 至 2100-12-31），日期非法或超出数据范围时返回
+  `CalendarError`；
+- 干支年（立春年界）：`year_by_lichun(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi>`，
   以立春当天换年，即八字、命理、风水所用的年柱；依据 1900–3000 年节气日期表判定
-  立春边界，只按日期分界、不区分交节时刻；年份越界或日期非法时返回 `None`；
-- 干支月：`month_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  立春边界，只按日期分界、不区分交节时刻；年份越界或日期非法时返回
+  `CalendarError`；
+- 干支月：`month(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi>`，
   依据 1900–3000 年的节气日期表，以立春、惊蛰等节气当天为分界，月干按该节气月所属
   干支年的年干（以立春为界）用五虎遁推算，并正确处理立春早于农历春节的年份；
-  只按日期分界，不区分交节的具体时刻；年份越界或日期非法时返回 `None`；
-- 干支日：`day_ganzhi(year: i32, month: u8, day: u8) -> Option<GanZhi>`，
+  只按日期分界，不区分交节的具体时刻；年份越界或日期非法时返回 `CalendarError`；
+- 干支日：`day(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi>`，
   以公元 1 年 1 月 1 日（儒略历，丁丑）为基准，60 天一个周期；日序按与
   `calendar::date` 相同的混合历连续天数计算，1582-10-04 后紧接 1582-10-15；
-  日期非法时返回 `None`；
-- 时辰：`hour_zhi(hour: u8) -> EarthlyBranch`（23:00–00:59 为子时），
+  日期非法时返回 `CalendarError`；
+- 时辰：`hour_branch(hour: u8) -> EarthlyBranch`（23:00–00:59 为子时），
   `minute_quarter(hour: u8, minute: u8) -> Quarter`（1 刻 = 15 分钟，每个时辰 8 刻），
   `time_moment(hour: u8, minute: u8) -> Moment`；小时按 24 取模、分钟按 60 取模；
 - 索引约定：`HeavenlyStem::from_index`、`EarthlyBranch::from_index` 和
-  `Quarter::from_index` 均从 0 开始循环取余（`Quarter` 的 0–7 对应一刻至八刻）。
+  `Quarter::from_index` 均从 0 开始循环取余（`Quarter` 的 0–7 对应一刻至八刻）；
+  `HeavenlyStem::as_index`、`EarthlyBranch::as_index`、`Quarter::as_index`
+  返回对应的 0 起始索引，`GanZhi::as_index` 返回六十甲子索引（甲子=0、癸亥=59），
+  无法组成合法六十甲子时返回 `None`。
 
 ```rust
 use aurora_toolkit_core::calendar::ganzhi::{
-    day_ganzhi, month_ganzhi, time_moment, year_by_chinese_new_year, year_by_lichun, year_ganzhi,
+    day, month, time_moment, year, year_by_chinese_new_year, year_by_lichun,
 };
 
-assert_eq!(year_ganzhi(2024).as_chinese(), "甲辰");
+assert_eq!(year(2024).as_chinese(), "甲辰");
 assert_eq!(year_by_chinese_new_year(2024, 2, 9).unwrap().as_chinese(), "癸卯");
 assert_eq!(year_by_chinese_new_year(2024, 2, 10).unwrap().as_chinese(), "甲辰");
 assert_eq!(year_by_lichun(2024, 2, 3).unwrap().as_chinese(), "癸卯");
 assert_eq!(year_by_lichun(2024, 2, 4).unwrap().as_chinese(), "甲辰");
-assert_eq!(month_ganzhi(2024, 2, 4).unwrap().as_chinese(), "丙寅");
-assert_eq!(month_ganzhi(2024, 2, 3).unwrap().as_chinese(), "乙丑");
-assert_eq!(day_ganzhi(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+assert_eq!(month(2024, 2, 4).unwrap().as_chinese(), "丙寅");
+assert_eq!(month(2024, 2, 3).unwrap().as_chinese(), "乙丑");
+assert_eq!(day(2024, 2, 10).unwrap().as_chinese(), "甲辰");
 assert_eq!(time_moment(23, 0).as_chinese(), "子时一刻");
 ```
 

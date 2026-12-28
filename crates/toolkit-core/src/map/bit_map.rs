@@ -178,6 +178,11 @@ impl BitMap {
         self.length
     }
 
+    /// 是否为空
+    pub fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+
     /// 返回当前实际使用的存储空间位数
     pub fn capacity(&self) -> usize {
         self.data.len() * Self::BITS_PER_ROW
@@ -194,14 +199,15 @@ impl BitMap {
 
         let (row_start, bit_start) = Self::get_row_bit(start_index);
 
-        for row_index in row_start..self.data.len() {
+        for (offset, &row) in self.data[row_start..].iter().enumerate() {
+            let row_index = row_start + offset;
             let mask = if row_index == row_start {
                 Self::FULL_ROW << bit_start
             } else {
                 Self::FULL_ROW
             };
 
-            let masked = self.data[row_index] & mask;
+            let masked = row & mask;
             if masked != 0 {
                 let bit_index = masked.trailing_zeros() as usize;
                 return Ok(Some(Self::get_global_index(row_index, bit_index)));
@@ -345,28 +351,34 @@ impl BitMap {
         let (end_row_index, end_bit_index) = Self::get_row_bit(end_index);
 
         let mut output = format!("{:<6} | {:^64} | {:^29}", "row", "binary", "index");
-        for row_index in start_row_index..=end_row_index {
-            let bits;
-            let high_index;
-            if row_index == end_row_index {
-                bits = format!("{:064b}", self.data[row_index])
-                    [Self::BITS_PER_ROW - end_bit_index - 1..Self::BITS_PER_ROW]
-                    .to_string();
-                high_index = end_index;
+        for (offset, &row) in self.data[start_row_index..=end_row_index]
+            .iter()
+            .enumerate()
+        {
+            let row_index = start_row_index + offset;
+            let (bits, high_index) = if row_index == end_row_index {
+                (
+                    format!("{:064b}", row)
+                        [Self::BITS_PER_ROW - end_bit_index - 1..Self::BITS_PER_ROW]
+                        .to_string(),
+                    end_index,
+                )
             } else {
-                bits = format!("{:064b}", self.data[row_index]);
-                high_index = Self::BITS_PER_ROW * (row_index + 1) - 1;
+                (
+                    format!("{:064b}", row),
+                    Self::BITS_PER_ROW * (row_index + 1) - 1,
+                )
             };
 
-            let row = format!(
+            let line = format!(
                 "{:<6} | {:>64} | {:>12} --- {:<12}",
                 row_index,
                 bits,
                 high_index,
                 Self::BITS_PER_ROW * row_index
             );
-            output.push_str("\n");
-            output.push_str(&row);
+            output.push('\n');
+            output.push_str(&line);
         }
 
         Ok(output)
