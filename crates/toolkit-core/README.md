@@ -435,7 +435,8 @@ assert_eq!(decode_bytes("Zg =="), Ok(b"f".to_vec()));
   解析支持四位年份或 `+`/`-` 后跟至少四位数字的扩展年份（如 `-0001`、`+10000`），
   格式或年份范围不合法返回 `IsoError::InvalidFormat`，形式正确但日期不存在返回
   `IsoError::InvalidDate`；`format_iso` 对非法日期返回 `None`。`IsoError` 实现
-  `Display + std::error::Error`；
+  `Display + std::error::Error`；`Date` 另实现 `FromStr`（规则与 `parse_iso`
+  相同），支持 `"2024-02-29".parse::<Date>()` 与 `T: FromStr` 泛型约束；
 - `days_until` 返回两个合法日期之间在混合历下实际相差的天数；该接口不校验输入，
   调用方应先保证日期合法；
 - 日干支 `calendar::ganzhi::day_ganzhi` 同样按这套混合历的连续日序计算。
@@ -457,6 +458,7 @@ assert_eq!(
     Date::parse_iso("2024-02-29"),
     Ok(Date::new(2024, 2, 29))
 );
+assert_eq!("2024-02-29".parse::<Date>(), Ok(Date::new(2024, 2, 29)));
 assert!(matches!(
     Date::parse_iso("1582-10-10"),
     Err(IsoError::InvalidDate)
@@ -475,9 +477,11 @@ assert_eq!(
 - `Time::is_valid()` 判断字段是否在合法范围；
 - `Time::parse_iso(&str)` 与 `Time::format_iso()` 使用统一的 ISO 8601 扩展格式
   `HH:MM:SS.mmm`（时、分、秒各两位，毫秒固定三位，毫秒为 0 也保留 `.000`）；
-  解析格式不合法返回 `IsoError::InvalidFormat`，字段越界返回 `IsoError::InvalidTime`。
+  解析另接受省略毫秒的 `HH:MM:SS`（按 0 处理）。解析格式不合法返回
+  `IsoError::InvalidFormat`，字段越界返回 `IsoError::InvalidTime`。
   `format_iso` 对非法时刻返回 `None`，输出可被 `parse_iso` 无损解析；两者均不包含
-  日期、时区或 `Z` 后缀；
+  日期、时区或 `Z` 后缀。`Time` 另实现 `FromStr`（规则与 `parse_iso` 相同），
+  支持 `"10:30:00".parse::<Time>()` 与 `T: FromStr` 泛型约束；
 - `Time::from_hms(hour, minute, second)` 按整秒构造，毫秒固定为 0，越界返回 `None`；
 - `Time::from_hms_millis(...)` 从时分秒毫秒构造合法时刻，越界返回 `None`；
 - `Time::from_millis_of_day(millis)` 把 `0..86_400_000` 的日内毫秒数转换为时刻，
@@ -505,6 +509,7 @@ assert_eq!(start.hours_until(end), Some(0));
 assert_eq!(start.add_minutes(45).millis_of_day(), Some(36_900_000));
 assert_eq!(end.format_iso().as_deref(), Some("10:00:00.250"));
 assert_eq!(Time::parse_iso("10:00:00.250").unwrap(), end);
+assert_eq!("10:00:00.250".parse::<Time>().unwrap(), end);
 assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
 ```
 
@@ -520,11 +525,13 @@ assert_eq!(Time::from_hms_millis(24, 0, 0, 0), None);
   `from_ymd_hms(...)` 按整秒构造，`from_ymd_hms_millis(...)` 完整构造到毫秒；
 - `date()` / `time()` 分别取得日期和时刻；
 - `DateTime::parse_iso(&str)` 与 `DateTime::format_iso()` 使用统一的 ISO 8601
-  扩展格式 `YYYY-MM-DDTHH:MM:SS.mmm`，日期与时刻之间必须是大写 `T`，毫秒固定
-  三位，且不接受时区偏移或 `Z`。格式、日期、时刻错误分别返回
+  扩展格式 `YYYY-MM-DDTHH:MM:SS[.mmm]`，日期与时刻之间必须是大写 `T`，三位
+  毫秒可省略（按 0 处理），且不接受时区偏移或 `Z`。格式、日期、时刻错误分别返回
   `IsoError::InvalidFormat`、`IsoError::InvalidDate`、`IsoError::InvalidTime`；
   `format_iso` 对非法日期时间返回 `None`。`0001`–`9999` 使用四位年份，其他合法
   年份使用带符号扩展年份（如 `-0001`、`+10000`），输出可被 `parse_iso` 无损解析；
+  `DateTime` 另实现 `FromStr`：`"2024-12-27 10:30:00".parse::<DateTime>()` 这类
+  空格分隔的实用写法也能解析（`parse_iso` 的超集，不接受小写 `t`）；
 - `add_days` / `add_weeks` / `add_months` / `add_years` 只移动日期部分并保留时刻，
   规则与 `Date` 的对应方法一致（包括 1582 年改历空档和月末回退）；
 - `add_hours` / `add_minutes` / `add_seconds` / `add_millis` 接受有符号 `i64`，
@@ -564,6 +571,7 @@ assert_eq!(
     DateTime::parse_iso("2024-02-29T00:30:00.000").unwrap(),
     next
 );
+assert_eq!("2024-02-29 00:30:00".parse::<DateTime>().unwrap(), next);
 
 let before_reform = DateTime::from_ymd_hms(1582, 10, 4, 23, 59, 59).unwrap();
 assert_eq!(

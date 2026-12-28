@@ -27,6 +27,7 @@ use crate::calendar::date::{Date, Weekday};
 use crate::calendar::iso::{self, IsoError};
 use crate::calendar::time::Time;
 use std::fmt::{Display, Formatter};
+use std::str::FromStr;
 
 const MILLIS_PER_SECOND: i128 = 1_000;
 const MILLIS_PER_MINUTE: i128 = 60 * MILLIS_PER_SECOND;
@@ -138,15 +139,17 @@ impl DateTime {
 
     /// 解析不带时区的 ISO 8601 扩展格式日期时间。
     ///
-    /// 输入格式为 `YYYY-MM-DDTHH:MM:SS.mmm`，日期与时刻之间必须是一个大写
-    /// ASCII `T`。日期部分与时刻部分分别采用 [`Date::parse_iso`] 和
-    /// [`Time::parse_iso`] 的格式：年份可为普通的四位数字，也可使用带符号的
-    /// 扩展年份（如 `-0001`、`+10000`）；时刻必须保留三位毫秒。
+    /// 输入格式为 `YYYY-MM-DDTHH:MM:SS` 或 `YYYY-MM-DDTHH:MM:SS.mmm`，日期与
+    /// 时刻之间必须是一个大写 ASCII `T`。日期部分与时刻部分分别采用
+    /// [`Date::parse_iso`] 和 [`Time::parse_iso`] 的格式：年份可为普通的四位
+    /// 数字，也可使用带符号的扩展年份（如 `-0001`、`+10000`）；时刻的三位毫秒
+    /// 可以省略（按 0 处理）。
     ///
     /// 缺少 `T` 或任一部分形式不合法时返回 [`IsoError::InvalidFormat`]；
     /// 日期不存在（含年份 0 和 1582 年改历空档）时返回
     /// [`IsoError::InvalidDate`]；时刻字段越界时返回 [`IsoError::InvalidTime`]。
-    /// 本方法不接受时区偏移、`Z` 后缀或小写 `t`。
+    /// 本方法不接受时区偏移、`Z` 后缀、小写 `t` 或空格分隔；需要空格分隔的
+    /// 实用写法时请用 [`FromStr`](std::str::FromStr)（`"…".parse::<DateTime>()`）。
     ///
     /// # 示例
     ///
@@ -157,6 +160,10 @@ impl DateTime {
     /// assert_eq!(
     ///     date_time,
     ///     DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 8).unwrap()
+    /// );
+    /// assert_eq!(
+    ///     DateTime::parse_iso("2024-02-29T09:05:07").unwrap(),
+    ///     DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 0).unwrap()
     /// );
     /// assert!(matches!(
     ///     DateTime::parse_iso("2024-02-29 09:05:07.008"),
@@ -606,6 +613,39 @@ impl Display for DateTime {
     }
 }
 
+/// 以实用写法解析日期时间字符串：[`DateTime::parse_iso`] 的超集。
+///
+/// 与 [`DateTime::parse_iso`] 的唯一区别是分隔符：本实现额外接受单个半角
+/// 空格（`2024-12-27 10:30:00`），日期与时刻的格式、校验规则和错误语义完全
+/// 相同（时刻可省略毫秒）。仍然拒绝小写 `t`、双空格以及时区偏移。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::datetime::DateTime;
+///
+/// assert_eq!(
+///     "2024-02-29 09:05:07".parse::<DateTime>().unwrap(),
+///     DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 0).unwrap()
+/// );
+/// assert_eq!(
+///     "2024-02-29 09:05:07.008".parse::<DateTime>().unwrap(),
+///     DateTime::from_ymd_hms_millis(2024, 2, 29, 9, 5, 7, 8).unwrap()
+/// );
+/// assert!("2024-02-29t09:05:07".parse::<DateTime>().is_err());
+/// ```
+impl FromStr for DateTime {
+    type Err = IsoError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let separator = input.find(['T', ' ']).ok_or(IsoError::InvalidFormat)?;
+        let (date_part, time_part) = input.split_at(separator);
+        let date = Date::parse_iso(date_part)?;
+        let time = Time::parse_iso(&time_part[1..])?;
+        Ok(Self::new(date, time))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,9 +758,10 @@ mod tests {
         assert!(!at(2024, 1, 1, 0, 0, 0, 1_000).is_valid());
     }
 
-    /// `parse_iso` 解析 `YYYY-MM-DDTHH:MM:SS.mmm`：覆盖闰日、改历两侧、
-    /// 年月日及时分秒毫秒补零、带符号扩展年份和 `i32` 年份极值；合法输入与
-    /// `format_iso` 的输出互为往返。
+    /// `parse_iso` 解析 `YYYY-MM-DDTHH:MM:SS.mmm` 与省略毫秒的
+    /// `YYYY-MM-DDTHH:MM:SS`：覆盖闰日、改历两侧、年月日及时分秒毫秒补零、
+    /// 带符号扩展年份和 `i32` 年份极值；带毫秒的合法输入与 `format_iso` 的
+    /// 输出互为往返。
     #[test]
     fn test_parse_iso() {
         for (input, expected) in [
@@ -742,10 +783,16 @@ mod tests {
             assert_eq!(DateTime::parse_iso(input).unwrap(), expected);
             assert_eq!(expected.format_iso().as_deref(), Some(input));
         }
+
+        // 省略毫秒的 T 分隔写法可以解析；format_iso 输出恒带 `.000`，不参与往返
+        assert_eq!(
+            DateTime::parse_iso("2024-02-29T09:05:07").unwrap(),
+            at(2024, 2, 29, 9, 5, 7, 0)
+        );
     }
 
     /// `parse_iso` 的格式错误：缺少大写 `T`、分隔符错误、日期或时刻不是
-    /// 固定宽度 ASCII 数字、缺少毫秒、带时区后缀、含空白或小写 `t`，
+    /// 固定宽度 ASCII 数字、毫秒不是恰好三位、带时区后缀、含空白或小写 `t`，
     /// 都返回 `IsoError::InvalidFormat`。
     #[test]
     fn test_parse_iso_invalid_format() {
@@ -758,7 +805,7 @@ mod tests {
             "2024-02-29 09:05:07.008",
             "2024-2-29T09:05:07.008",
             "2024-02-29T9:05:07.008",
-            "2024-02-29T09:05:07",
+            "2024-02-29T09:05:07.12",
             "2024-02-29T09:05:07.",
             "2024-02-29T09:05:07.008Z",
             "2024-02-29T09:05:07.008+08:00",
@@ -773,6 +820,48 @@ mod tests {
                 "input: {input:?}"
             );
         }
+    }
+
+    /// `FromStr` 是 `parse_iso` 的超集：另接受单个半角空格分隔，仍拒绝小写
+    /// `t`、双空格和时区后缀；日期、时刻校验与错误语义与 `parse_iso` 一致。
+    #[test]
+    fn test_from_str() {
+        assert_eq!(
+            "2024-02-29 09:05:07.008".parse::<DateTime>(),
+            Ok(at(2024, 2, 29, 9, 5, 7, 8))
+        );
+        assert_eq!(
+            "2024-02-29T09:05:07.008".parse::<DateTime>(),
+            Ok(at(2024, 2, 29, 9, 5, 7, 8))
+        );
+        assert_eq!(
+            "2024-02-29 09:05:07".parse::<DateTime>(),
+            Ok(at(2024, 2, 29, 9, 5, 7, 0))
+        );
+        assert_eq!(
+            "2024-02-29T09:05:07".parse::<DateTime>(),
+            Ok(at(2024, 2, 29, 9, 5, 7, 0))
+        );
+        for input in [
+            "2024-02-29t09:05:07.008",
+            "2024-02-29  09:05:07.008",
+            "2024-02-29 09:05",
+            "2024-02-29 09:05:07.008Z",
+            "2024-02-2909:05:07.008",
+        ] {
+            assert!(
+                matches!(input.parse::<DateTime>(), Err(IsoError::InvalidFormat)),
+                "input: {input:?}"
+            );
+        }
+        assert!(matches!(
+            "1582-10-10 00:00:00.000".parse::<DateTime>(),
+            Err(IsoError::InvalidDate)
+        ));
+        assert!(matches!(
+            "2024-02-29 24:00:00.000".parse::<DateTime>(),
+            Err(IsoError::InvalidTime)
+        ));
     }
 
     /// `parse_iso` 的日期错误：形式正确但年份 0、改历空档、不存在的闰日或

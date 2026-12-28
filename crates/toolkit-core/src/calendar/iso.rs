@@ -6,8 +6,12 @@
 //!
 //! - 日期为 `YYYY-MM-DD`，年份 `0001`–`9999` 使用四位数字；其他合法年份使用
 //!   带符号的 ISO 8601 扩展年份（`±` 后至少四位数字），例如 `-0001`、`+10000`；
-//! - 时刻为固定宽度的 `HH:MM:SS.mmm`，毫秒恒为三位，允许 `.000`；
+//! - 时刻为 `HH:MM:SS` 或固定宽度的 `HH:MM:SS.mmm`（毫秒恒为三位，允许 `.000`），
+//!   省略毫秒时按 0 处理；
 //! - 日期时间为 `<日期>T<时刻>`，只接受大写 `T`，不包含时区偏移或 `Z`；
+//!   [`DateTime`](super::datetime::DateTime) 另实现
+//!   [`FromStr`](std::str::FromStr) 实用解析（`parse_iso` 的超集，额外接受单个
+//!   半角空格分隔，不接受小写 `t`）；
 //! - 格式化只接受合法值，非法值返回 `None`；解析成功时返回合法值。
 
 use std::error::Error;
@@ -78,16 +82,24 @@ pub(crate) fn parse_date(input: &str) -> Result<(i32, u8, u8), IsoError> {
 }
 
 /// 解析 ISO 8601 扩展格式的时刻部分，返回 `(时, 分, 秒, 毫秒)`，不校验范围。
+///
+/// 接受 `HH:MM:SS`（毫秒按 0 处理）与 `HH:MM:SS.mmm`（毫秒恰好三位）两种形状。
 pub(crate) fn parse_time(input: &str) -> Result<(u8, u8, u8, u16), IsoError> {
     let bytes = input.as_bytes();
-    if bytes.len() != 12 || bytes[2] != b':' || bytes[5] != b':' || bytes[8] != b'.' {
+    let millisecond = match bytes.len() {
+        8 => 0,
+        12 if bytes[8] == b'.' => {
+            parse_three_digits(&bytes[9..12]).ok_or(IsoError::InvalidFormat)?
+        }
+        _ => return Err(IsoError::InvalidFormat),
+    };
+    if bytes[2] != b':' || bytes[5] != b':' {
         return Err(IsoError::InvalidFormat);
     }
 
     let hour = parse_two_digits(&bytes[0..2]).ok_or(IsoError::InvalidFormat)?;
     let minute = parse_two_digits(&bytes[3..5]).ok_or(IsoError::InvalidFormat)?;
     let second = parse_two_digits(&bytes[6..8]).ok_or(IsoError::InvalidFormat)?;
-    let millisecond = parse_three_digits(&bytes[9..12]).ok_or(IsoError::InvalidFormat)?;
     Ok((hour, minute, second, millisecond))
 }
 
@@ -189,13 +201,16 @@ mod tests {
         }
     }
 
-    /// 时刻字段解析固定为 12 个 ASCII 字节，并正确返回四组字段；字段越界是
-    /// 语义错误，由调用方校验。
+    /// 时刻字段解析接受 `HH:MM:SS` 与 `HH:MM:SS.mmm` 两种形状并正确返回四组
+    /// 字段（省略毫秒按 0 处理）；字段越界是语义错误，由调用方校验。
     #[test]
     fn test_parse_time() {
         assert_eq!(parse_time("00:00:00.000"), Ok((0, 0, 0, 0)));
         assert_eq!(parse_time("23:59:59.999"), Ok((23, 59, 59, 999)));
         assert_eq!(parse_time("99:99:99.999"), Ok((99, 99, 99, 999)));
+        assert_eq!(parse_time("00:00:00"), Ok((0, 0, 0, 0)));
+        assert_eq!(parse_time("09:05:07"), Ok((9, 5, 7, 0)));
+        assert_eq!(parse_time("23:59:59"), Ok((23, 59, 59, 0)));
     }
 
     /// 时刻字段解析拒绝错误长度、分隔符、非 ASCII 数字和额外后缀。
@@ -207,9 +222,10 @@ mod tests {
             "09:5:07.008",
             "09:05:7.008",
             "09:05:07.8",
-            "09:05:07",
             "09:05:07.0000",
             "09-05-07.000",
+            "09-05-07",
+            "09:05:0",
             "09:05:07,000",
             "09:05:07.00a",
             "09:05:07.008Z",

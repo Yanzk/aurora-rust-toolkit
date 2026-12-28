@@ -11,6 +11,7 @@
 
 use crate::calendar::iso::{self, IsoError};
 use std::fmt::{Display, Formatter};
+use std::str::FromStr;
 
 const MILLIS_PER_SECOND: u32 = 1_000;
 const MILLIS_PER_MINUTE: u32 = 60 * MILLIS_PER_SECOND;
@@ -78,14 +79,16 @@ impl Time {
         self.hour < 24 && self.minute < 60 && self.second < 60 && self.millisecond < 1_000
     }
 
-    /// 解析 ISO 8601 扩展格式的时刻字符串 `HH:MM:SS.mmm`。
+    /// 解析 ISO 8601 扩展格式的时刻字符串 `HH:MM:SS` 或 `HH:MM:SS.mmm`。
     ///
-    /// 输入必须由 12 个 ASCII 字节组成：2 位小时、冒号、2 位分钟、冒号、2 位秒、
-    /// 小数点以及 3 位毫秒。格式不符合这一形式时返回
-    /// [`IsoError::InvalidFormat`]；形式正确但小时、分钟、秒或毫秒越界时返回
-    /// [`IsoError::InvalidTime`]，例如 `24:00:00.000` 和闰秒 `60` 都不合法。
+    /// 输入必须由 8 个或 12 个 ASCII 字节组成：2 位小时、冒号、2 位分钟、
+    /// 冒号、2 位秒，可选地接小数点与 3 位毫秒；省略毫秒时按 0 处理。格式不
+    /// 符合这两种形式时返回 [`IsoError::InvalidFormat`]；形式正确但小时、
+    /// 分钟、秒或毫秒越界时返回 [`IsoError::InvalidTime`]，例如
+    /// `24:00:00.000` 和闰秒 `60` 都不合法。
     ///
-    /// 本方法不接受省略毫秒的 `HH:MM:SS`、时区偏移或 `Z` 后缀。
+    /// 毫秒只接受省略或恰好三位（`.1`、`.1234` 等变长小数不接受）；本方法不
+    /// 接受时区偏移或 `Z` 后缀。
     ///
     /// # 示例
     ///
@@ -94,8 +97,13 @@ impl Time {
     ///
     /// let time = Time::parse_iso("09:05:07.008").unwrap();
     /// assert_eq!(time, Time::from_hms_millis(9, 5, 7, 8).unwrap());
+    /// assert_eq!(Time::parse_iso("09:05:07").unwrap(), Time::from_hms(9, 5, 7).unwrap());
     /// assert!(matches!(
     ///     Time::parse_iso("09:05"),
+    ///     Err(IsoError::InvalidFormat)
+    /// ));
+    /// assert!(matches!(
+    ///     Time::parse_iso("09:05:07.12"),
     ///     Err(IsoError::InvalidFormat)
     /// ));
     /// assert!(matches!(
@@ -463,6 +471,30 @@ impl Display for Time {
     }
 }
 
+/// 以 ISO 8601 扩展格式解析时刻字符串，规则与 [`Time::parse_iso`] 完全相同
+/// （`HH:MM:SS` 或 `HH:MM:SS.mmm`，毫秒可省略）。
+///
+/// 本实现与 [`Time::parse_iso`] 等价，提供标准的 [`FromStr`](std::str::FromStr)
+/// 入口：既支持 `"...".parse::<Time>()` 的惯用写法，也便于 `T: FromStr`
+/// 泛型约束（如 clap 的 `value_parser!`）。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::time::Time;
+///
+/// let time = "09:05:07".parse::<Time>().unwrap();
+/// assert_eq!(time, Time::from_hms(9, 5, 7).unwrap());
+/// assert!("09:05".parse::<Time>().is_err());
+/// ```
+impl FromStr for Time {
+    type Err = IsoError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        Self::parse_iso(input)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,8 +529,8 @@ mod tests {
         }
     }
 
-    /// `parse_iso` 解析固定宽度的 `HH:MM:SS.mmm`：覆盖零点、各字段补零、
-    /// 普通毫秒和日末边界，并与按字段构造的时刻相等。
+    /// `parse_iso` 解析 `HH:MM:SS.mmm` 与省略毫秒的 `HH:MM:SS`：覆盖零点、
+    /// 各字段补零、普通毫秒和日末边界，并与按字段构造的时刻相等。
     #[test]
     fn test_parse_iso() {
         for (input, expected) in [
@@ -508,9 +540,30 @@ mod tests {
             ("12:34:56.789", time(12, 34, 56, 789)),
             ("23:59:59.000", time(23, 59, 59, 0)),
             ("23:59:59.999", time(23, 59, 59, 999)),
+            ("00:00:00", time(0, 0, 0, 0)),
+            ("09:05:07", time(9, 5, 7, 0)),
+            ("23:59:59", time(23, 59, 59, 0)),
         ] {
             assert_eq!(Time::parse_iso(input).unwrap(), expected);
         }
+    }
+
+    /// `FromStr` 与 `parse_iso` 规则相同：`HH:MM:SS` 与 `HH:MM:SS.mmm` 成功，
+    /// 宽度不符或缺秒的写法拒绝。
+    #[test]
+    fn test_from_str() {
+        assert_eq!("09:05:07".parse::<Time>(), Ok(time(9, 5, 7, 0)));
+        assert_eq!("09:05:07.008".parse::<Time>(), Ok(time(9, 5, 7, 8)));
+        for input in ["", "09:05", "9:05:07", "09:05:07.12"] {
+            assert!(
+                matches!(input.parse::<Time>(), Err(IsoError::InvalidFormat)),
+                "input: {input:?}"
+            );
+        }
+        assert!(matches!(
+            "24:00:00.000".parse::<Time>(),
+            Err(IsoError::InvalidTime)
+        ));
     }
 
     /// `parse_iso` 的格式错误：长度不符、分隔符错误、数字字段宽度不足或不是
@@ -524,9 +577,10 @@ mod tests {
             "09:5:07.008",
             "09:05:7.008",
             "09:05:07.8",
-            "09:05:07",
             "09:05:07.0080",
             "09-05-07.008",
+            "09-05-07",
+            "09:05:0",
             "09:05:07,008",
             "09:05:07.008Z",
             "+9:05:07.008",

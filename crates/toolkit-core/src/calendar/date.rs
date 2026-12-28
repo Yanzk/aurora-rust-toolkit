@@ -14,6 +14,7 @@
 use crate::calendar::civil;
 use crate::calendar::iso::{self, IsoError};
 use std::fmt::{Display, Formatter};
+use std::str::FromStr;
 
 /// 公历日期（1582 年改历前按儒略历，之后按格里高利历）。
 ///
@@ -546,6 +547,29 @@ impl Display for Date {
     }
 }
 
+/// 以 ISO 8601 扩展格式解析日期字符串，规则与 [`Date::parse_iso`] 完全相同。
+///
+/// 本实现与 [`Date::parse_iso`] 等价，提供标准的 [`FromStr`](std::str::FromStr)
+/// 入口：既支持 `"...".parse::<Date>()` 的惯用写法，也便于 `T: FromStr`
+/// 泛型约束（如 clap 的 `value_parser!`）。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::date::Date;
+///
+/// assert_eq!("2024-02-29".parse::<Date>().unwrap(), Date::new(2024, 2, 29));
+/// assert_eq!("-0001-12-31".parse::<Date>().unwrap(), Date::new(-1, 12, 31));
+/// assert!("2024/02/29".parse::<Date>().is_err());
+/// ```
+impl FromStr for Date {
+    type Err = IsoError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        Self::parse_iso(input)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,6 +621,24 @@ mod tests {
         ] {
             assert_eq!(Date::parse_iso(input).unwrap(), expected);
         }
+    }
+
+    /// `FromStr` 与 `parse_iso` 规则相同：规范 ISO 日期成功解析，其他写法拒绝。
+    #[test]
+    fn test_from_str() {
+        assert_eq!("2024-02-29".parse::<Date>(), Ok(date(2024, 2, 29)));
+        assert_eq!("-0001-12-31".parse::<Date>(), Ok(date(-1, 12, 31)));
+        assert_eq!("+10000-01-02".parse::<Date>(), Ok(date(10_000, 1, 2)));
+        for input in ["", "2024/02/29", "2024-2-29", " 2024-02-29"] {
+            assert!(
+                matches!(input.parse::<Date>(), Err(IsoError::InvalidFormat)),
+                "input: {input:?}"
+            );
+        }
+        assert!(matches!(
+            "1582-10-10".parse::<Date>(),
+            Err(IsoError::InvalidDate)
+        ));
     }
 
     /// `parse_iso` 的格式错误：长度不符、无符号年份不是四位、分隔符错误、
