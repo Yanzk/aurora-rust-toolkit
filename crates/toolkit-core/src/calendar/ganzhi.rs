@@ -13,6 +13,7 @@
 
 use crate::calendar::date::Date;
 use crate::calendar::solar_term;
+use std::fmt::{Display, Formatter};
 
 /// 天干：甲、乙、丙、丁、戊、己、庚、辛、壬、癸。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +99,13 @@ impl HeavenlyStem {
             Self::Ren => "ren",
             Self::Gui => "gui",
         }
+    }
+}
+
+/// 返回中文名称，如 `"甲"`。
+impl Display for HeavenlyStem {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.as_chinese())
     }
 }
 
@@ -198,6 +206,13 @@ impl EarthlyBranch {
     }
 }
 
+/// 返回中文名称，如 `"子"`。
+impl Display for EarthlyBranch {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.as_chinese())
+    }
+}
+
 /// 干支组合（六十甲子）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GanZhi {
@@ -235,6 +250,13 @@ impl GanZhi {
     /// 返回拼音干支，如 `"jiazi"`。
     pub fn as_pinyin(&self) -> String {
         format!("{}{}", self.stem.as_pinyin(), self.branch.as_pinyin())
+    }
+}
+
+/// 返回中文干支，如 `"甲子"`。
+impl Display for GanZhi {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}{}", self.stem, self.branch)
     }
 }
 
