@@ -2,6 +2,8 @@
 name = "aurora-toolkit"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+publish = false
 
 [dependencies]
 aurora-toolkit-core.workspace = true

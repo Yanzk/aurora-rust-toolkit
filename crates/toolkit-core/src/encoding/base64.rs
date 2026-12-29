@@ -186,8 +186,7 @@ pub(crate) fn decode_impl(
     let mut decoded = Vec::with_capacity(data_len.div_ceil(4) * 3);
 
     let full_quanta = data_len / 4 * 4;
-    let (quanta, _) = bytes[..full_quanta].as_chunks::<4>();
-    for (quantum, chunk) in quanta.iter().enumerate() {
+    for (quantum, chunk) in bytes[..full_quanta].as_chunks::<4>().0.iter().enumerate() {
         let base = quantum * 4;
         let first = decode_digit(chunk[0], base, table, kind)?;
         let second = decode_digit(chunk[1], base + 1, table, kind)?;

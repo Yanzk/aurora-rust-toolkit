@@ -153,7 +153,7 @@ impl DateTime {
     /// 日期不存在（含年份 0 和 1582 年改历空档）时返回
     /// [`IsoError::InvalidDate`]；时刻字段越界时返回 [`IsoError::InvalidTime`]。
     /// 本方法不接受时区偏移、`Z` 后缀、小写 `t` 或空格分隔；需要空格分隔的
-    /// 实用写法时请用 [`FromStr`](std::str::FromStr)（`"…".parse::<DateTime>()`）。
+    /// 实用写法时请用 [`FromStr`]（`"…".parse::<DateTime>()`）。
     ///
     /// # 示例
     ///

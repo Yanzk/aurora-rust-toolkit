@@ -528,7 +528,7 @@ impl Display for Time {
 /// 以 ISO 8601 扩展格式解析时刻字符串，规则与 [`Time::parse_iso`] 完全相同
 /// （`HH:MM:SS` 或 `HH:MM:SS.mmm`，毫秒可省略）。
 ///
-/// 本实现与 [`Time::parse_iso`] 等价，提供标准的 [`FromStr`](std::str::FromStr)
+/// 本实现与 [`Time::parse_iso`] 等价，提供标准的 [`FromStr`]
 /// 入口：既支持 `"...".parse::<Time>()` 的惯用写法，也便于 `T: FromStr`
 /// 泛型约束（如 clap 的 `value_parser!`）。
 ///

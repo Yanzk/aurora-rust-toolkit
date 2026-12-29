@@ -4,9 +4,11 @@ Aurora Toolkit 的核心工具库（Rust）：提供基础工具类。
 
 ## 安装
 
+最低支持 Rust 1.88（edition 2024）。
+
 ```toml
 [dependencies]
-aurora-toolkit-core = "0.1"
+aurora-toolkit-core = "0.2"
 ```
 
 或使用 cargo：
@@ -22,7 +24,8 @@ cargo add aurora-toolkit-core
 日历 ISO 解析共用的 `IsoError`、日历计算的 `CalendarError` 以及编码解码共用的
 `DecodeError` 均实现 `std::fmt::Display` 与 `std::error::Error`，可直接用 `?` 传播；
 `IsoError` 可通过 `From<IsoError>` 转换为 `CalendarError`。其中
-`DecodeError` 通过 `EncodingKind` 区分 Base16、Base58、Base62、Base64、Base64Url、Base64Mime 等编码格式：
+`DecodeError` 通过 `EncodingKind` 区分 Base16、Base58、Base64、Base64Url、Base64Mime
+等编码格式，并为尚未实现的 Base62 和百分号编码预留了分类：
 
 ```rust
 use aurora_toolkit_core::id::system_uuid::get_system_uuid;

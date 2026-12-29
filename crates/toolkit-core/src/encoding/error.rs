@@ -1,8 +1,9 @@
 //! 编解码共用的错误与编码格式标识。
 //!
-//! [`DecodeError`] 由 Base58、Base62、Base64、Base64Url、Base64Mime 等可逆文本编码器共享，并通过
-//! [`EncodingKind`] 标明发生错误的编码格式。这样调用方无需为不同编码器编写
-//! 不同的错误处理分支，也能在日志中直接看到编码类型。
+//! [`DecodeError`] 由 Base16、Base58、Base64、Base64Url、Base64Mime 等可逆文本编码器共享，
+//! 并通过 [`EncodingKind`] 标明发生错误的编码格式；`EncodingKind` 还为 Base62 和百分号编码
+//! 预留了分类。这样调用方无需为不同编码器编写不同的错误处理分支，也能在日志中直接看到
+//! 编码类型。
 
 use std::error::Error;
 use std::fmt::{Display, Formatter};

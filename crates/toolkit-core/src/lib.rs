@@ -33,7 +33,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! aurora-toolkit-core = "0.1"
+//! aurora-toolkit-core = "0.2"
 //! ```
 //!
 //! ## 快速开始
