@@ -512,9 +512,9 @@ pub fn year(year: i32) -> GanZhi {
 /// - `day`：公历日期，需为当月合法日期。
 ///
 /// 年份越界（超出 1900–3000）时返回
-/// [`CalendarError::YearOutOfRange`](crate::calendar::CalendarError::YearOutOfRange)，
+/// [`CalendarError::YearOutOfRange`]，
 /// 日期非法时返回
-/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)。
+/// [`CalendarError::InvalidDate`]。
 ///
 /// # 示例
 ///
@@ -564,7 +564,7 @@ pub fn year_by_lichun(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
 /// - `day`：公历日期，需为当月合法日期。
 ///
 /// 日期非法、早于 1900-01-31（农历 1900 年正月初一）或超出 2100-12-31 时返回
-/// [`CalendarError`](crate::calendar::CalendarError)：年份为 0 返回 `InvalidYear`，
+/// [`CalendarError`]：年份为 0 返回 `InvalidYear`，
 /// 其他非法日期返回 `InvalidDate`，早于农历表起点或换算结果超出支持范围返回
 /// `DateOutOfRange`，年份超出农历表返回 `YearOutOfRange`。
 ///
@@ -617,9 +617,9 @@ pub fn year_by_chinese_new_year(year: i32, month: u8, day: u8) -> CalendarResult
 /// - `day`：公历日期，需为当月合法日期。
 ///
 /// 年份越界（超出 1900–3000）时返回
-/// [`CalendarError::YearOutOfRange`](crate::calendar::CalendarError::YearOutOfRange)，
+/// [`CalendarError::YearOutOfRange`]，
 /// 日期非法时返回
-/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)。
+/// [`CalendarError::InvalidDate`]。
 ///
 /// # 示例
 ///
@@ -673,9 +673,9 @@ pub fn month(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
 /// - `day`：公历日期，需为当月合法日期。
 ///
 /// 日期非法（包括年份为 0）时返回错误：年份为 0 返回
-/// [`CalendarError::InvalidYear`](crate::calendar::CalendarError::InvalidYear)，
+/// [`CalendarError::InvalidYear`]，
 /// 其他非法日期返回
-/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)。
+/// [`CalendarError::InvalidDate`]。
 ///
 /// # 示例
 ///
@@ -734,11 +734,11 @@ pub fn day(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
 /// - `hour`：小时，取值 0–23。
 ///
 /// 日期校验规则与 [`day`] 相同：年份为 0 返回
-/// [`CalendarError::InvalidYear`](crate::calendar::CalendarError::InvalidYear)，
+/// [`CalendarError::InvalidYear`]，
 /// 其他非法日期返回
-/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)；
+/// [`CalendarError::InvalidDate`]；
 /// `hour` 超出 0–23 返回
-/// [`CalendarError::InvalidTime`](crate::calendar::CalendarError::InvalidTime)，
+/// [`CalendarError::InvalidTime`]，
 /// 其中分钟、秒和毫秒为 0。23:00 换日后的日期若超出可表示范围或落入 0 年，
 /// 返回对应错误。
 ///
