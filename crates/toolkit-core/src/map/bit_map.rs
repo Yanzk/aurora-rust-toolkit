@@ -39,8 +39,8 @@ use std::iter::FusedIterator;
 pub enum BitMapError {
     /// 参数错误，携带具体描述
     InvalidArgument(String),
-    /// 越界错误，携带具体描述
-    OutOfBounds(String),
+    /// 越界错误，携带越界索引
+    OutOfBounds(usize),
     /// 内部错误
     Internal(String),
 }
@@ -49,7 +49,7 @@ impl fmt::Display for BitMapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BitMapError::InvalidArgument(msg) => write!(f, "InvalidArgument: {}", msg),
-            BitMapError::OutOfBounds(msg) => write!(f, "OutOfBounds: {}", msg),
+            BitMapError::OutOfBounds(msg) => write!(f, "OutOfBounds: Index out of bounds {}", msg),
             BitMapError::Internal(msg) => write!(f, "Internal: {}", msg),
         }
     }
@@ -259,14 +259,16 @@ impl BitMap {
     }
 
     /// 行列索引 → 全局索引
+    #[inline]
     fn get_global_index(row_index: usize, bit_index: usize) -> usize {
         row_index * Self::BITS_PER_ROW + bit_index
     }
 
     /// 设置指定索引的值
+    #[inline]
     pub fn set_value(&mut self, index: usize, value: bool) -> Result<(), BitMapError> {
         if index >= self.length {
-            return Err(BitMapError::OutOfBounds("Index out of bounds".to_string()));
+            return Err(BitMapError::OutOfBounds(index));
         }
         let (row_index, bit_index) = Self::get_row_bit(index);
         if value {
@@ -278,28 +280,32 @@ impl BitMap {
     }
 
     /// 设置指定索引的位为1
+    #[inline]
     pub fn set(&mut self, index: usize) -> Result<(), BitMapError> {
         self.set_value(index, true)
     }
 
     /// 清除指定索引的位（设置为 0）
+    #[inline]
     pub fn clear(&mut self, index: usize) -> Result<(), BitMapError> {
         self.set_value(index, false)
     }
 
     /// 指定位的值
+    #[inline]
     pub fn get(&self, index: usize) -> Result<bool, BitMapError> {
         if index >= self.length {
-            return Err(BitMapError::OutOfBounds("Index out of bounds".to_string()));
+            return Err(BitMapError::OutOfBounds(index));
         }
         let (row_index, bit_index) = Self::get_row_bit(index);
         Ok(self.data[row_index] & (Self::ONE_BIT << bit_index) != 0)
     }
 
     /// 翻转指定位置
+    #[inline]
     pub fn flip(&mut self, index: usize) -> Result<(), BitMapError> {
         if index >= self.length {
-            return Err(BitMapError::OutOfBounds("Index out of bounds".to_string()));
+            return Err(BitMapError::OutOfBounds(index));
         }
         let (row_index, bit_index) = Self::get_row_bit(index);
         self.data[row_index] ^= Self::ONE_BIT << bit_index;
@@ -339,16 +345,19 @@ impl BitMap {
     }
 
     /// 获取总长度
+    #[inline]
     pub fn len(&self) -> usize {
         self.length
     }
 
     /// 是否为空
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.length == 0
     }
 
     /// 返回当前实际使用的存储空间位数
+    #[inline]
     pub fn capacity(&self) -> usize {
         self.data.len() * Self::BITS_PER_ROW
     }
@@ -472,27 +481,29 @@ impl BitMap {
 
     /// 查找：获取下一个为1的index
     /// 从start_index 往后找，从start_index = 0 的下一个就是 index=0
+    #[inline]
     pub fn next_set_bit(&self, start_index: usize) -> Result<Option<usize>, BitMapError> {
         if start_index >= self.length {
-            return Err(BitMapError::OutOfBounds(
-                "Start index out of bounds".to_string(),
-            ));
+            return Err(BitMapError::OutOfBounds(start_index));
         }
 
         let (row_start, bit_start) = Self::get_row_bit(start_index);
-
-        for (offset, &row) in self.data[row_start..].iter().enumerate() {
-            let row_index = row_start + offset;
-            let mask = if row_index == row_start {
-                Self::FULL_ROW << bit_start
-            } else {
-                Self::FULL_ROW
-            };
-
-            let masked = row & mask;
-            if masked != 0 {
-                let bit_index = masked.trailing_zeros() as usize;
-                return Ok(Some(Self::get_global_index(row_index, bit_index)));
+        // 起始行要先屏蔽 bit_start 之前的位，避免找到比 start_index 更小的 1。
+        let row = self.data[row_start] & (Self::FULL_ROW << bit_start);
+        // trailing_zeros 给出最低的置位位偏移，即该行中第一个置位位。
+        if row != 0 {
+            return Ok(Some(Self::get_global_index(
+                row_start,
+                row.trailing_zeros() as usize,
+            )));
+        }
+        // 后续整行都没有起始偏移，任一非零行的最低置位位就是结果。
+        for (offset, &row) in self.data[row_start + 1..].iter().enumerate() {
+            if row != 0 {
+                return Ok(Some(Self::get_global_index(
+                    row_start + 1 + offset,
+                    row.trailing_zeros() as usize,
+                )));
             }
         }
 
@@ -501,34 +512,50 @@ impl BitMap {
 
     /// 查找：获取下一个为0的index
     /// 从start_index 往后找，从start_index = 0 的下一个就是 index=0
+    #[inline]
     pub fn next_clear_bit(&self, start_index: usize) -> Result<Option<usize>, BitMapError> {
         if start_index >= self.length {
-            return Err(BitMapError::OutOfBounds(
-                "Start index out of bounds".to_string(),
-            ));
+            return Err(BitMapError::OutOfBounds(start_index));
         }
 
         let (row_start, bit_start) = Self::get_row_bit(start_index);
-
+        let last_row = self.data.len() - 1;
+        // 最后一行可能不足 64 位；超出 length 的填充位取反后会变成 1，
+        // 必须用掩码排除，否则可能返回越界索引。
         let last_size = (self.length - 1) % Self::BITS_PER_ROW + 1;
-        let last_valid_mask = Self::FULL_ROW >> (Self::BITS_PER_ROW - last_size);
+        let last_mask = Self::FULL_ROW >> (Self::BITS_PER_ROW - last_size);
+        // 起始行还要同时满足“从 start_index 开始”和“只取有效位”两个限制。
+        let first_mask = if row_start == last_row {
+            last_mask
+        } else {
+            Self::FULL_ROW
+        };
+        let candidates = (!self.data[row_start]) & (Self::FULL_ROW << bit_start) & first_mask;
+        if candidates != 0 {
+            return Ok(Some(Self::get_global_index(
+                row_start,
+                candidates.trailing_zeros() as usize,
+            )));
+        }
 
-        for row_index in row_start..self.data.len() {
-            let start_mask = if row_index == row_start {
-                Self::FULL_ROW << bit_start
-            } else {
-                Self::FULL_ROW
-            };
-            let end_mask = if row_index == self.data.len() - 1 {
-                last_valid_mask
-            } else {
-                Self::FULL_ROW
-            };
-
-            let masked = (!self.data[row_index]) & start_mask & end_mask;
-            if masked != 0 {
-                let bit_index = masked.trailing_zeros() as usize;
-                return Ok(Some(Self::get_global_index(row_index, bit_index)));
+        if row_start < last_row {
+            // 中间行都是有效满行，直接找第一个清零位。
+            for (offset, &row) in self.data[row_start + 1..last_row].iter().enumerate() {
+                if row != Self::FULL_ROW {
+                    let candidates = !row;
+                    return Ok(Some(Self::get_global_index(
+                        row_start + 1 + offset,
+                        candidates.trailing_zeros() as usize,
+                    )));
+                }
+            }
+            // 末行仍要套用有效位掩码，排除未使用的填充位。
+            let candidates = (!self.data[last_row]) & last_mask;
+            if candidates != 0 {
+                return Ok(Some(Self::get_global_index(
+                    last_row,
+                    candidates.trailing_zeros() as usize,
+                )));
             }
         }
 
@@ -537,34 +564,35 @@ impl BitMap {
 
     /// 查找：获取前一个为1的index
     /// 从start_index 往前找，start_index = self.length 的前一个 就是 self.length -1
+    #[inline]
     pub fn previous_set_bit(&self, start_index: usize) -> Result<Option<usize>, BitMapError> {
         if start_index > self.length {
-            return Err(BitMapError::OutOfBounds(
-                "Start index out of bounds".to_string(),
-            ));
+            return Err(BitMapError::OutOfBounds(start_index));
         }
         if start_index == 0 {
             return Ok(None);
         }
 
-        // 往前找，必须-1
+        // previous_* 把 start_index 当作开区间上界：只查找 < start_index 的位，
+        // 因此先减 1 得到本次实际起点。
         let search_from = start_index - 1;
         let (row_start, bit_start) = Self::get_row_bit(search_from);
-
-        for row_index in (0..=row_start).rev() {
-            // 保留 [0, search_start] 的低位，高位清零
-            let low_mask = if row_index == row_start {
-                let low_size = bit_start + 1; // 低位有效位数
-                Self::FULL_ROW >> (Self::BITS_PER_ROW - low_size)
-            } else {
-                Self::FULL_ROW
-            };
-
-            let masked = self.data[row_index] & low_mask;
-            if masked != 0 {
-                // masked 最高位的 1 就是答案
-                let bit_index = Self::BITS_PER_ROW - masked.leading_zeros() as usize - 1;
-                return Ok(Some(Self::get_global_index(row_index, bit_index)));
+        // 只保留 0..=bit_start，屏蔽 search_from 之后的位。
+        let low_mask = Self::FULL_ROW >> (Self::BITS_PER_ROW - bit_start - 1);
+        let masked = self.data[row_start] & low_mask;
+        if masked != 0 {
+            // leading_zeros 换算成该行中最高的置位位，即向前最近的 1。
+            let bit_index = Self::BITS_PER_ROW - masked.leading_zeros() as usize - 1;
+            return Ok(Some(Self::get_global_index(row_start, bit_index)));
+        }
+        // 从起始行前一行开始反向扫描，每行取最高的置位位。
+        for (offset, &row) in self.data[..row_start].iter().rev().enumerate() {
+            if row != 0 {
+                let bit_index = Self::BITS_PER_ROW - row.leading_zeros() as usize - 1;
+                return Ok(Some(Self::get_global_index(
+                    row_start - 1 - offset,
+                    bit_index,
+                )));
             }
         }
         Ok(None)
@@ -572,35 +600,34 @@ impl BitMap {
 
     /// 查找：获取前一个为0的index
     /// 从start_index 往前找，start_index = self.length 的前一个 就是 self.length -1
+    #[inline]
     pub fn previous_clear_bit(&self, start_index: usize) -> Result<Option<usize>, BitMapError> {
         if start_index > self.length {
-            return Err(BitMapError::OutOfBounds(
-                "Start index out of bounds".to_string(),
-            ));
+            return Err(BitMapError::OutOfBounds(start_index));
         }
         if start_index == 0 {
             return Ok(None);
         }
 
-        // 往前找，必须-1
+        // 同样把 start_index 当作开区间上界，先换算为实际起点。
         let search_from = start_index - 1;
         let (row_start, bit_start) = Self::get_row_bit(search_from);
-
-        for row_index in (0..=row_start).rev() {
-            // 保留 [0, search_start] 的低位，高位清零
-            let low_mask = if row_index == row_start {
-                let low_size = bit_start + 1; // 低位有效位数
-                Self::FULL_ROW >> (Self::BITS_PER_ROW - low_size)
-            } else {
-                Self::FULL_ROW
-            };
-
-            // 为了简便计算，直接取反
-            let masked = (!self.data[row_index]) & low_mask;
-            if masked != 0 {
-                // masked 最高位的 1 就是答案
-                let bit_index = Self::BITS_PER_ROW - masked.leading_zeros() as usize - 1;
-                return Ok(Some(Self::get_global_index(row_index, bit_index)));
+        // 当前行取反后原来的 0 会变成 1；再用掩码限定到 search_from 以内。
+        let low_mask = Self::FULL_ROW >> (Self::BITS_PER_ROW - bit_start - 1);
+        let masked = (!self.data[row_start]) & low_mask;
+        if masked != 0 {
+            // 取反后的最高置位位，就是向前最近的 0。
+            let bit_index = Self::BITS_PER_ROW - masked.leading_zeros() as usize - 1;
+            return Ok(Some(Self::get_global_index(row_start, bit_index)));
+        }
+        // 中间行都是有效位；某行取反后非零时，最高置位位即目标索引。
+        for (offset, &row) in self.data[..row_start].iter().rev().enumerate() {
+            if row != Self::FULL_ROW {
+                let bit_index = Self::BITS_PER_ROW - (!row).leading_zeros() as usize - 1;
+                return Ok(Some(Self::get_global_index(
+                    row_start - 1 - offset,
+                    bit_index,
+                )));
             }
         }
         Ok(None)
@@ -618,13 +645,11 @@ impl BitMap {
         end_index: usize,
     ) -> Result<String, BitMapError> {
         if end_index >= self.length {
-            return Err(BitMapError::OutOfBounds(
-                "End index out of bounds".to_string(),
-            ));
+            return Err(BitMapError::OutOfBounds(end_index));
         }
 
         if start_index > end_index {
-            return Err(BitMapError::OutOfBounds(
+            return Err(BitMapError::InvalidArgument(
                 "Start index out of end index".to_string(),
             ));
         }

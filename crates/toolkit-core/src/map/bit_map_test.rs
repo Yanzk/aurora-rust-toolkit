@@ -13,10 +13,9 @@ mod tests {
             "InvalidArgument: Bitmap size cannot be 0"
         );
         let bm = BitMap::try_new(1).unwrap();
-        assert_eq!(
-            bm.get(1).unwrap_err().to_string(),
-            "OutOfBounds: Index out of bounds"
-        );
+        let err = bm.get(1).unwrap_err();
+        assert_eq!(err.to_string(), "OutOfBounds: Index out of bounds 1");
+        assert!(matches!(err, BitMapError::OutOfBounds(1)));
     }
 
     // ========== try_new ==========
