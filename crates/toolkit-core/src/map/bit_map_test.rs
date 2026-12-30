@@ -308,6 +308,116 @@ mod tests {
         assert_eq!(bm.previous_clear_bit(1).unwrap(), None);
     }
 
+    // ========== iter ==========
+
+    #[test]
+    fn test_iter_matches_get() {
+        let mut bm = BitMap::try_new(70).unwrap();
+        for index in [0, 5, 63, 64, 69] {
+            bm.set(index).unwrap();
+        }
+
+        for (i, x) in bm.iter().enumerate() {
+            println!("index: {} {}", i, x);
+        }
+        let bits: Vec<bool> = bm.iter().collect();
+        let expected: Vec<bool> = (0..bm.len()).map(|index| bm.get(index).unwrap()).collect();
+        assert_eq!(bits, expected);
+        assert_eq!(bits.iter().filter(|&&bit| bit).count(), 5);
+    }
+
+    #[test]
+    fn test_iter_boundaries_and_tail_bits() {
+        for len in [1, 63, 64, 65, 70] {
+            let mut bm = BitMap::try_new(len).unwrap();
+            let all_zero: Vec<bool> = bm.iter().collect();
+            assert_eq!(all_zero, vec![false; len]);
+
+            bm.set_all();
+            let all_one: Vec<bool> = bm.iter().collect();
+            assert_eq!(all_one, vec![true; len]);
+        }
+    }
+
+    #[test]
+    fn test_iter_size_hint_and_fused() {
+        let mut bm = BitMap::try_new(70).unwrap();
+        bm.set(69).unwrap();
+        let mut iter = bm.iter();
+
+        assert_eq!(iter.size_hint(), (70, Some(70)));
+        assert_eq!(iter.len(), 70);
+        assert_eq!(iter.next(), Some(false));
+        assert_eq!(iter.len(), 69);
+
+        assert_eq!(iter.by_ref().count(), 69);
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.size_hint(), (0, Some(0)));
+    }
+
+    // ========== iter_set_bits / iter_clear_bits ==========
+
+    #[test]
+    fn test_iter_set_bits_and_clear_bits_match_get() {
+        let mut bm = BitMap::try_new(70).unwrap();
+        for index in [0, 5, 63, 64, 69] {
+            bm.set(index).unwrap();
+        }
+
+        let set_bits: Vec<usize> = bm.iter_set_bits().collect();
+        assert_eq!(set_bits, vec![0, 5, 63, 64, 69]);
+
+        let clear_bits: Vec<usize> = bm.iter_clear_bits().collect();
+        let expected_clear_bits: Vec<usize> = (0..bm.len())
+            .filter(|&index| !bm.get(index).unwrap())
+            .collect();
+        assert_eq!(clear_bits, expected_clear_bits);
+    }
+
+    #[test]
+    fn test_iter_set_bits_and_clear_bits_boundaries() {
+        for len in [1, 63, 64, 65, 70] {
+            let mut bm = BitMap::try_new(len).unwrap();
+            assert_eq!(bm.iter_set_bits().collect::<Vec<_>>(), Vec::<usize>::new());
+            assert_eq!(
+                bm.iter_clear_bits().collect::<Vec<_>>(),
+                (0..len).collect::<Vec<_>>()
+            );
+
+            bm.set_all();
+            assert_eq!(
+                bm.iter_set_bits().collect::<Vec<_>>(),
+                (0..len).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                bm.iter_clear_bits().collect::<Vec<_>>(),
+                Vec::<usize>::new()
+            );
+        }
+    }
+
+    #[test]
+    fn test_iter_set_bits_and_clear_bits_size_hint_fused() {
+        let mut bm = BitMap::try_new(70).unwrap();
+        bm.set(5).unwrap();
+        bm.set(69).unwrap();
+
+        let mut set_bits = bm.iter_set_bits();
+        assert_eq!(set_bits.size_hint(), (0, Some(70)));
+        assert_eq!(set_bits.next(), Some(5));
+        assert_eq!(set_bits.size_hint(), (0, Some(64)));
+        assert_eq!(set_bits.next(), Some(69));
+        assert_eq!(set_bits.next(), None);
+        assert_eq!(set_bits.next(), None);
+
+        let mut clear_bits = bm.iter_clear_bits();
+        assert_eq!(clear_bits.next(), Some(0));
+        assert_eq!(clear_bits.next(), Some(1));
+        assert_eq!(clear_bits.by_ref().count(), 66);
+        assert_eq!(clear_bits.next(), None);
+    }
+
     // ========== 综合 / 边界 ==========
 
     #[test]

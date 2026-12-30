@@ -10,6 +10,9 @@
 //! - 统计与判定：[`BitMap::cardinality`] 统计置位数量，[`BitMap::is_all_clear`] 判断是否全为 0；
 //! - 位查找：[`BitMap::next_set_bit`]、[`BitMap::next_clear_bit`] 向后查找，
 //!   [`BitMap::previous_set_bit`]、[`BitMap::previous_clear_bit`] 向前查找；
+//! - 迭代：[`BitMap::iter`] 按索引顺序惰性产出每个位的布尔值；
+//! - 索引迭代：[`BitMap::iter_set_bits`]、[`BitMap::iter_clear_bits`] 按索引顺序产出
+//!   置位位或清零位的位置；
 //! - 调试打印：[`BitMap::print_binary`]、[`BitMap::print_binary_range`]。
 //!
 //! # 示例
@@ -29,6 +32,7 @@
 //! ```
 
 use std::fmt;
+use std::iter::FusedIterator;
 
 /// 位图操作可能返回的错误类型。
 #[derive(Debug)]
@@ -62,6 +66,167 @@ pub struct BitMap {
     /// 总长度：初始化时传入
     length: usize,
 }
+
+/// [`BitMap::iter`] 返回的惰性迭代器。
+///
+/// 按索引 `0..BitMap::len()` 的顺序产出每个位的值：置位为 `true`，清零为
+/// `false`。迭代器只持有位图的不可变借用，不复制底层数据。
+#[derive(Debug, Clone)]
+pub struct BitMapIter<'a> {
+    /// 尚未读取的 `u64` 行。
+    rows: std::slice::Iter<'a, u64>,
+    /// 当前正在逐位消费的行；最低位是下一位待产出的位。
+    current_row: u64,
+    /// 当前行中尚未消费的有效位数，范围 `0..=64`。
+    row_bits_left: usize,
+    /// 整个位图中尚未产出的位数。
+    remaining: usize,
+}
+
+impl<'a> BitMapIter<'a> {
+    /// 从位图创建迭代器。
+    fn new(bitmap: &'a BitMap) -> Self {
+        Self {
+            rows: bitmap.data.iter(),
+            current_row: 0,
+            row_bits_left: 0,
+            remaining: bitmap.length,
+        }
+    }
+}
+
+impl Iterator for BitMapIter<'_> {
+    type Item = bool;
+
+    fn next(&mut self) -> Option<bool> {
+        if self.remaining == 0 {
+            return None;
+        }
+
+        // 当前行已经消费完时，再装载下一行。
+        if self.row_bits_left == 0 {
+            self.current_row = *self.rows.next()?;
+            // 最后一行可能不足 64 位，只能消费 remaining 指定的有效位数。
+            self.row_bits_left = self.remaining.min(BitMap::BITS_PER_ROW);
+        }
+
+        let value = self.current_row & 1 != 0;
+        self.current_row >>= 1;
+        self.row_bits_left -= 1;
+        self.remaining -= 1;
+        Some(value)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+/// 精确数量：在任意时刻都精确知道还剩多少元素
+/// 调用 next() 后 len() 会准确减少
+impl ExactSizeIterator for BitMapIter<'_> {}
+
+/// 熔断迭代器：一旦 next() 返回 None，之后再调用也永远返回 None
+impl FusedIterator for BitMapIter<'_> {}
+
+/// [`BitMap::iter_set_bits`] 与 [`BitMap::iter_clear_bits`] 返回的索引迭代器。
+///
+/// 按索引递增顺序产出满足条件的位索引。迭代器按 64 位一行扫描位图，
+/// 使用 `trailing_zeros()` 一次跳过不需要的位，不逐位调用 [`BitMap::get`]。
+#[derive(Debug, Clone)]
+pub struct BitMapIndexIter<'a> {
+    /// 尚未读取的 `u64` 行；当前行已经由 `current_row` 单独保存。
+    rows: std::slice::Iter<'a, u64>,
+    /// 当前正在扫描的 `u64` 行。
+    current_row: u64,
+    /// 当前行第 0 位对应的全局索引。
+    row_start: usize,
+    /// 当前行中有效的位数，最后一行可能小于 64。
+    row_valid_bits: usize,
+    /// 当前行中下一个待检查的位偏移，范围 `0..=row_valid_bits`。
+    next_bit: usize,
+    /// 整个位图中尚未检查过的位数，用于确定遍历终点。
+    remaining: usize,
+    /// 为 `true` 时查找值为 1 的位，为 `false` 时查找值为 0 的位。
+    want_one: bool,
+}
+
+impl<'a> BitMapIndexIter<'a> {
+    /// 从位图创建索引迭代器。
+    fn new(bitmap: &'a BitMap, want_one: bool) -> Self {
+        let mut rows = bitmap.data.iter();
+        let current_row = rows.next().copied().unwrap_or(0);
+        Self {
+            rows,
+            current_row,
+            row_start: 0,
+            row_valid_bits: bitmap.length.min(BitMap::BITS_PER_ROW),
+            next_bit: 0,
+            remaining: bitmap.length,
+            want_one,
+        }
+    }
+}
+
+impl Iterator for BitMapIndexIter<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        loop {
+            if self.remaining == 0 {
+                return None;
+            }
+
+            // 当前行已经扫描完，装载下一行。
+            if self.next_bit >= self.row_valid_bits {
+                let Some(&row) = self.rows.next() else {
+                    self.remaining = 0;
+                    return None;
+                };
+                self.current_row = row;
+                self.row_start += BitMap::BITS_PER_ROW;
+                // 最后一行可能不足 64 位，只检查 remaining 指定的有效位数。
+                self.row_valid_bits = self.remaining.min(BitMap::BITS_PER_ROW);
+                self.next_bit = 0;
+            }
+
+            // 只保留当前行中 [next_bit, row_valid_bits) 范围内的候选位。
+            let start_mask = BitMap::FULL_ROW << self.next_bit;
+            let end_mask = if self.row_valid_bits == BitMap::BITS_PER_ROW {
+                BitMap::FULL_ROW
+            } else {
+                (BitMap::ONE_BIT << self.row_valid_bits) - 1
+            };
+            let target_bits = if self.want_one {
+                self.current_row
+            } else {
+                !self.current_row
+            };
+            let candidates = target_bits & start_mask & end_mask;
+
+            if candidates != 0 {
+                // trailing_zeros 直接给出最低候选位的偏移，跳过中间的无效位。
+                let bit_index = candidates.trailing_zeros() as usize;
+                let skipped = bit_index - self.next_bit + 1;
+                self.next_bit = bit_index + 1;
+                self.remaining -= skipped;
+                return Some(self.row_start + bit_index);
+            }
+
+            // 当前行剩余部分没有目标位，整段跳过。
+            let skipped = self.row_valid_bits - self.next_bit;
+            self.next_bit = self.row_valid_bits;
+            self.remaining -= skipped;
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, Some(self.remaining))
+    }
+}
+
+/// 熔断迭代器：一旦 next() 返回 None，之后再调用也永远返回 None
+impl FusedIterator for BitMapIndexIter<'_> {}
 
 impl BitMap {
     const BITS_PER_ROW: usize = 64;
@@ -186,6 +351,123 @@ impl BitMap {
     /// 返回当前实际使用的存储空间位数
     pub fn capacity(&self) -> usize {
         self.data.len() * Self::BITS_PER_ROW
+    }
+
+    /// 返回按索引递增顺序遍历所有位的惰性迭代器。
+    ///
+    /// 第 `i` 次产出对应索引 `i` 的位值：置位为 `true`，清零为 `false`。
+    /// 迭代器恰好产出 [`BitMap::len`] 个值，不包含最后一行中超出长度的填充位。
+    ///
+    /// # 原理
+    ///
+    /// [`BitMap`] 把连续的 64 个位存成一个 `u64` 行，索引 `i` 对应第
+    /// `i / 64` 行的第 `i % 64` 位。迭代器并不为每个索引调用
+    /// [`BitMap::get`]，而是按行处理：
+    ///
+    /// 1. 从 `data` 中取出下一个 `u64` 行；
+    /// 2. 用 `row & 1` 判断最低位，即当前要产出的位；
+    /// 3. 用 `row >>= 1` 把下一位移到最低位，继续消费当前行；
+    /// 4. 当前行消费完后，再取下一行；
+    /// 5. 用剩余位数 `remaining` 控制结束，忽略最后一行的填充高位。
+    ///
+    /// 因此每行只需从内存读取一次，之后的位都在寄存器中通过移位取得；
+    /// 同时迭代器是惰性的，只在实际调用 [`Iterator::next`] 时前进，不会预先
+    /// 分配一个 `Vec<bool>`。
+    ///
+    /// # 复杂度
+    ///
+    /// 遍历全部位的时间复杂度为 O(`len`)，每次 `next` 均摊 O(1)，额外空间
+    /// 复杂度为 O(1)。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::map::bit_map::BitMap;
+    ///
+    /// let mut bm = BitMap::try_new(70).unwrap();
+    /// bm.set(5).unwrap();
+    /// bm.set(69).unwrap();
+    ///
+    /// let bits: Vec<bool> = bm.iter().collect();
+    /// assert_eq!(bits.len(), 70);
+    /// assert!(bits[5]);
+    /// assert!(bits[69]);
+    /// assert_eq!(bits.iter().filter(|&&bit| bit).count(), 2);
+    /// ```
+    pub fn iter(&self) -> BitMapIter<'_> {
+        BitMapIter::new(self)
+    }
+
+    /// 返回按索引递增顺序遍历所有置位位的惰性迭代器。
+    ///
+    /// 每个产出值是值为 `true` 的位索引，范围 `0..self.len()`。如果位图全为
+    /// 0，迭代器不会产出任何值。
+    ///
+    /// # 原理
+    ///
+    /// 与 [`BitMap::iter`] 逐个读取每个位不同，本迭代器按 `u64` 行查找目标位：
+    ///
+    /// 1. 用 `row & 1` 的同类思路准备当前行的候选位，对置位迭代器直接使用
+    ///    `current_row`，对清零迭代器使用 `!current_row`；
+    /// 2. 用起始掩码和结束掩码只保留当前偏移到有效长度之间的位；
+    /// 3. 用 `trailing_zeros()` 直接定位最低的候选位，它对应下一个目标索引；
+    /// 4. 从该位置之后继续扫描当前行；整行没有目标位时直接跳到下一行；
+    /// 5. 最后一行通过有效位掩码截断，不会产出超出 `len` 的填充位。
+    ///
+    /// 因此稀疏位图不必逐位检查所有 0 位，`trailing_zeros()` 一次就能跳过
+    /// 连续的无效位。
+    ///
+    /// # 复杂度
+    ///
+    /// 需要扫描的行数为 O(`len / 64`)，每产出一个索引额外执行一次常数时间的
+    /// 位操作；额外空间复杂度为 O(1)。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::map::bit_map::BitMap;
+    ///
+    /// let mut bm = BitMap::try_new(70).unwrap();
+    /// bm.set(5).unwrap();
+    /// bm.set(69).unwrap();
+    ///
+    /// let set_bits: Vec<usize> = bm.iter_set_bits().collect();
+    /// assert_eq!(set_bits, vec![5, 69]);
+    /// ```
+    pub fn iter_set_bits(&self) -> BitMapIndexIter<'_> {
+        BitMapIndexIter::new(self, true)
+    }
+
+    /// 返回按索引递增顺序遍历所有清零位的惰性迭代器。
+    ///
+    /// 每个产出值是值为 `false` 的位索引，范围 `0..self.len()`。如果位图全为
+    /// 1，迭代器不会产出任何值。
+    ///
+    /// # 原理
+    ///
+    /// 与 [`BitMap::iter_set_bits`] 相同，按 `u64` 行扫描并用 `trailing_zeros()`
+    /// 定位候选位，区别只是把 `current_row` 取反后再查找，因此一次跳过的是
+    /// 连续的 1 位。最后一行仍通过长度掩码忽略填充位，不会把填充的 0 误认为
+    /// 有效位。
+    ///
+    /// # 复杂度
+    ///
+    /// 需要扫描的行数为 O(`len / 64`)，每产出一个索引额外执行一次常数时间的
+    /// 位操作；额外空间复杂度为 O(1)。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use aurora_toolkit_core::map::bit_map::BitMap;
+    ///
+    /// let mut bm = BitMap::try_new(4).unwrap();
+    /// bm.set(1).unwrap();
+    ///
+    /// let clear_bits: Vec<usize> = bm.iter_clear_bits().collect();
+    /// assert_eq!(clear_bits, vec![0, 2, 3]);
+    /// ```
+    pub fn iter_clear_bits(&self) -> BitMapIndexIter<'_> {
+        BitMapIndexIter::new(self, false)
     }
 
     /// 查找：获取下一个为1的index

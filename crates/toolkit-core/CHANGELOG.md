@@ -6,16 +6,31 @@
 
 ## [未发布]
 
+
+
+## [0.2.1] - 2026-12-30
+
+### 新增
+
+- `BitMap::iter()`：按索引顺序惰性产出每个位的 `bool` 值，返回 `BitMapIter`；
+  实现 `ExactSizeIterator` 与 `FusedIterator`，不会把最后一行的填充位当作有效位。
+- `BitMap::iter_set_bits()` / `BitMap::iter_clear_bits()`：按索引递增顺序惰性产出
+  置位位、清零位的索引，返回 `BitMapIndexIter`；实现 `FusedIterator`，按 64 位行
+  扫描并用 `trailing_zeros()` 跳过连续的无效位。
+
 ### 文档
 
 - 统一 `README` 与 crate 文档中的安装版本，并修正尚未实现的 Base62/百分号编码的错误说明。
 - 补充最低 Rust 版本（1.88）、文档站点和根包不发布策略等发布元数据。
 - 新增发布检查清单 `RELEASING.md` 以及预发布、发布脚本（`scripts/`）。
+- 补充 `BitMap` 迭代器 API 说明及使用示例，并同步更新 `map` 模块文档与 README。
 
 ### 测试
 
 - 补充日历、编码和位图的边界与属性测试，覆盖公历 ISO 往返、Unix 时间戳往返、
   农历全范围往返、节气全表、干支周期、编码往返以及位图模型对照。
+- 补充 `BitMap` 迭代器单元测试，覆盖边界、最后一行填充位、`size_hint` 与
+  `FusedIterator` 行为。
 
 ## [0.2.0] - 2026-12-28
 
@@ -237,7 +252,8 @@ assert!(mime.ends_with("\r\n"));
   - `day_ganzhi` 也按同一混合历连续日序计算。
 - 本版所有新运算在非法输入、年份 0 或超出可表示范围时返回 `None`。
 
-[未发布]: https://github.com/Yanzk/aurora-rust-toolkit/compare/v0.2.0...HEAD
+[未发布]: https://github.com/Yanzk/aurora-rust-toolkit/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.2.0
 [0.1.9]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.1.9
 [0.1.8]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.1.8

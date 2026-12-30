@@ -46,6 +46,8 @@ fn read_uuid() -> Result<String, Box<dyn std::error::Error>> {
 - 批量操作：`set_all` / `clear_all`；
 - 统计：`cardinality`、`is_all_clear`；
 - 查找：`next_set_bit` / `next_clear_bit`（向后），`previous_set_bit` / `previous_clear_bit`（向前）；
+- 迭代：`iter()` 按索引顺序惰性产出每个位的 `bool` 值；
+- 索引迭代：`iter_set_bits()` / `iter_clear_bits()` 按索引顺序产出置位位或清零位的位置；
 - 调试打印：`print_binary` / `print_binary_range`；
 - 错误类型：`BitMapError` 实现 `Display` 与 `std::error::Error`，可通过 `?` 传播。
 
