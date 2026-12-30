@@ -6,7 +6,11 @@
 
 ## [未发布]
 
+### 新增
 
+- `calendar::ganzhi::hour(year: i32, month: u8, day: u8, hour: u8) -> CalendarResult<GanZhi>`：
+  计算干支时（时柱），按日干与十二时辰地支用五鼠遁推算；采用子时换日，
+  23:00 起按次日日干起时；`hour` 取值范围为 0–23，非法日期或小时返回 `CalendarError`。
 
 ## [0.2.1] - 2026-12-30
 

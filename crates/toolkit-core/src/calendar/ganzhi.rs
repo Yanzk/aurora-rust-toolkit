@@ -4,16 +4,14 @@
 //!
 //! - 天干 [`HeavenlyStem`] 与地支 [`EarthlyBranch`] 的索引、中文名称和拼音转换；
 //! - 六十甲子组合 [`GanZhi`]；
-//! - 干支纪年 [`year`]、干支纪月 [`month`] 与干支纪日 [`day`]；
+//! - 干支纪年 [`year`]、干支纪月 [`month`]、干支纪日 [`day`] 与干支纪时 [`hour`]；
 //! - 时辰 [`hour_branch`]、刻 [`Quarter`]、分钟到刻的换算 [`minute_quarter`] 与时刻
 //!   [`Moment`]。
 //!
 //! 干支纪月以节气月为分界，并与 1900–3000 年的节气数据保持一致；干支纪年接收的是
 //! 年份数字，不会自动处理立春或春节交界。
 
-#[cfg(test)]
-use super::error::CalendarError;
-use super::error::CalendarResult;
+use super::error::{CalendarError, CalendarResult};
 use crate::calendar::date::Date;
 use crate::calendar::lunar_calendar;
 use crate::calendar::solar_term;
@@ -265,7 +263,7 @@ impl GanZhi {
     ///
     /// 注意：本方法不校验两者能否组成六十甲子中的合法组合。例如
     /// [`HeavenlyStem::Jia`] 与 [`EarthlyBranch::Chou`] 可以构造成功，但不在六十甲子中。
-    /// 通过 [`year`]、[`month`]、[`day`] 获取的组合一定合法。
+    /// 通过 [`year`]、[`month`]、[`day`]、[`hour`] 获取的组合一定合法。
     ///
     /// # 示例
     ///
@@ -708,6 +706,82 @@ pub fn day(year: i32, month: u8, day: u8) -> CalendarResult<GanZhi> {
     Ok(ganzhi(index))
 }
 
+/// 根据公历日期和小时计算干支时（时柱）。
+///
+/// # 算法
+///
+/// 1. 按 [`day`] 的混合历日序求日干支，取日干作为起时依据；
+/// 2. 按 [`hour_branch`] 把小时换算为十二时辰地支：23:00–00:59 为子时，
+///    01:00–02:59 为丑时，……，21:00–22:59 为亥时；
+/// 3. 按“五鼠遁”由日干推时干：甲己日甲子时、乙庚日丙子时、丙辛日戊子时、
+///    丁壬日庚子时、戊癸日壬子时，此后每个时辰天干依次加 1。等价公式为
+///    `时干索引 = (2 × 日干索引 + 时支索引) mod 10`，其中天干索引以甲为 0、
+///    乙为 1、……、癸为 9，地支索引以子为 0、丑为 1、……、亥为 11；
+/// 4. 时干与时支组合为干支；由于两式奇偶一致，结果必为六十甲子中的合法组合。
+///
+/// # 子时换日
+///
+/// 本方法采用“子时换日”：23:00 的晚子时起按次日日干起时，因此
+/// `hour(y, m, d, 23)` 与次日 `hour(y, m, d + 1, 0)` 的时柱相同；
+/// 00:00–00:59 的早子时使用当日日干。这样同一子时（23:00–00:59）跨越午夜时
+/// 使用相同的日干，十二时辰的时柱连续循环。
+///
+/// # 参数与错误
+///
+/// - `year`：公历年份，支持任意非 0 的 `i32` 年份（1582 年改历前按儒略历）；
+/// - `month`：公历月份，取值 1–12；
+/// - `day`：公历日期，需为当月合法日期；
+/// - `hour`：小时，取值 0–23。
+///
+/// 日期校验规则与 [`day`] 相同：年份为 0 返回
+/// [`CalendarError::InvalidYear`](crate::calendar::CalendarError::InvalidYear)，
+/// 其他非法日期返回
+/// [`CalendarError::InvalidDate`](crate::calendar::CalendarError::InvalidDate)；
+/// `hour` 超出 0–23 返回
+/// [`CalendarError::InvalidTime`](crate::calendar::CalendarError::InvalidTime)，
+/// 其中分钟、秒和毫秒为 0。23:00 换日后的日期若超出可表示范围或落入 0 年，
+/// 返回对应错误。
+///
+/// # 示例
+///
+/// ```
+/// use aurora_toolkit_core::calendar::CalendarError;
+/// use aurora_toolkit_core::calendar::ganzhi::hour;
+///
+/// // 2024-02-10 为甲辰日：子时为甲子，未时为辛未
+/// assert_eq!(hour(2024, 2, 10, 0).unwrap().as_chinese(), "甲子");
+/// assert_eq!(hour(2024, 2, 10, 13).unwrap().as_chinese(), "辛未");
+/// // 23:00 起按次日乙巳日的日干起时，与次日 00:00 相同
+/// assert_eq!(hour(2024, 2, 10, 23).unwrap().as_chinese(), "丙子");
+/// assert_eq!(hour(2024, 2, 10, 23), hour(2024, 2, 11, 0));
+/// assert!(matches!(
+///     hour(2024, 2, 10, 24),
+///     Err(CalendarError::InvalidTime { hour: 24, .. })
+/// ));
+/// ```
+pub fn hour(year: i32, month: u8, day: u8, hour: u8) -> CalendarResult<GanZhi> {
+    let date = Date::try_new(year, month, day)?;
+    if hour >= 24 {
+        return Err(CalendarError::InvalidTime {
+            hour,
+            minute: 0,
+            second: 0,
+            millisecond: 0,
+        });
+    }
+
+    // 子时换日：23:00 起按次日日干起时。
+    let day_date = if hour == 23 { date.add_days(1)? } else { date };
+    let day_ganzhi = self::day(day_date.year, day_date.month, day_date.day)?;
+    let branch = hour_branch(hour);
+    let hour_stem =
+        (i64::from(day_ganzhi.stem.as_index()) * 2 + i64::from(branch.as_index())).rem_euclid(10);
+    Ok(GanZhi::new(
+        HeavenlyStem::from_index(hour_stem as i32),
+        branch,
+    ))
+}
+
 /// 根据小时计算时辰地支。
 ///
 /// `hour` 取值 0–23，按两小时一个时辰换算：23:00–00:59 为子时，
@@ -1123,6 +1197,76 @@ mod tests {
         // 极端年份也不能因 i32 截断或计算溢出导致 panic
         assert!(day(i32::MAX, 12, 31).is_ok());
         assert!(day(i32::MIN, 1, 1).is_ok());
+    }
+
+    /// 干支时：用已知日期验证五鼠遁、23:00 子时换日、60 时辰周期，
+    /// 并覆盖 60 天内全部小时、改历跳日及非法输入。
+    #[test]
+    fn test_hour() {
+        // 2024-02-10 为甲辰日：甲日甲子时起，13:00 为未时辛未
+        assert_eq!(hour(2024, 2, 10, 0).unwrap().as_chinese(), "甲子");
+        assert_eq!(hour(2024, 2, 10, 1).unwrap().as_chinese(), "乙丑");
+        assert_eq!(hour(2024, 2, 10, 13).unwrap().as_chinese(), "辛未");
+
+        // 23:00 晚子时按次日乙巳日的日干起时，与次日 00:00 相同
+        assert_eq!(hour(2024, 2, 10, 23).unwrap().as_chinese(), "丙子");
+        assert_eq!(hour(2024, 2, 10, 23), hour(2024, 2, 11, 0));
+
+        // 六十时辰（五天）为干支时的一个周期
+        assert_eq!(hour(2024, 2, 10, 13), hour(2024, 2, 15, 13));
+
+        // 遍历 60 天内的全部小时，核实地支对应关系与五鼠遁公式
+        let start = Date::try_new(2024, 1, 1).unwrap();
+        for offset in 0..60 {
+            let date = start.add_days(offset).unwrap();
+            for hour_value in 0..24u8 {
+                let actual = hour(date.year, date.month, date.day, hour_value).unwrap();
+                let expected_branch = hour_branch(hour_value);
+                assert_eq!(actual.branch, expected_branch);
+
+                let effective_date = if hour_value == 23 {
+                    date.add_days(1).unwrap()
+                } else {
+                    date
+                };
+                let day_ganzhi = day(
+                    effective_date.year,
+                    effective_date.month,
+                    effective_date.day,
+                )
+                .unwrap();
+                let expected_stem = (i64::from(day_ganzhi.stem.as_index()) * 2
+                    + i64::from(expected_branch.as_index()))
+                    % 10;
+                assert_eq!(actual.stem.as_index(), expected_stem as u8);
+            }
+        }
+
+        // 1582-10-04 的下一天是 1582-10-15，时柱同样按连续日序衔接
+        assert_eq!(hour(1582, 10, 4, 23), hour(1582, 10, 15, 0));
+
+        assert!(matches!(
+            hour(2024, 2, 30, 0),
+            Err(CalendarError::InvalidDate { .. })
+        ));
+        assert!(matches!(
+            hour(0, 1, 1, 0),
+            Err(CalendarError::InvalidYear { .. })
+        ));
+        assert!(matches!(
+            hour(2024, 2, 10, 24),
+            Err(CalendarError::InvalidTime {
+                hour: 24,
+                minute: 0,
+                second: 0,
+                millisecond: 0,
+            })
+        ));
+        assert!(matches!(
+            hour(i32::MAX, 12, 31, 23),
+            Err(CalendarError::Overflow { .. })
+        ));
+        assert!(hour(i32::MIN, 1, 1, 23).is_ok());
     }
 
     /// 刻的索引与名称：每时辰八刻，索引 0–7 及负数/越界循环取模，

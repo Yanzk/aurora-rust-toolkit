@@ -751,7 +751,7 @@ assert_eq!(get_term_month(2024, 2, 4).unwrap(), EarthlyBranch::Yin);
 
 ### `calendar::ganzhi` — 干支与时辰
 
-提供天干地支、六十甲子、干支纪年/月/日以及时辰和刻的计算。
+提供天干地支、六十甲子、干支纪年/月/日/时以及时辰和刻的计算。
 
 - 干支类型：`HeavenlyStem`（十天干）、`EarthlyBranch`（十二地支）、
   `GanZhi`（干支组合），均支持 `as_chinese()` 与 `as_pinyin()`；
@@ -774,6 +774,10 @@ assert_eq!(get_term_month(2024, 2, 4).unwrap(), EarthlyBranch::Yin);
   以公元 1 年 1 月 1 日（儒略历，丁丑）为基准，60 天一个周期；日序按与
   `calendar::date` 相同的混合历连续天数计算，1582-10-04 后紧接 1582-10-15；
   日期非法时返回 `CalendarError`；
+- 干支时：`hour(year: i32, month: u8, day: u8, hour: u8) -> CalendarResult<GanZhi>`，
+  先按 `day` 取日干，再按十二时辰地支和五鼠遁推算时干；采用子时换日，
+  23:00 起按次日日干起时，与次日 00:00 的时柱相同；`hour` 取值 0–23，
+  日期非法或小时越界时返回 `CalendarError`；
 - 时辰：`hour_branch(hour: u8) -> EarthlyBranch`（23:00–00:59 为子时），
   `minute_quarter(hour: u8, minute: u8) -> Quarter`（1 刻 = 15 分钟，每个时辰 8 刻），
   `time_moment(hour: u8, minute: u8) -> Moment`；小时按 24 取模、分钟按 60 取模；
@@ -785,7 +789,7 @@ assert_eq!(get_term_month(2024, 2, 4).unwrap(), EarthlyBranch::Yin);
 
 ```rust
 use aurora_toolkit_core::calendar::ganzhi::{
-    day, month, time_moment, year, year_by_chinese_new_year, year_by_lichun,
+    day, hour, month, time_moment, year, year_by_chinese_new_year, year_by_lichun,
 };
 
 assert_eq!(year(2024).as_chinese(), "甲辰");
@@ -796,6 +800,8 @@ assert_eq!(year_by_lichun(2024, 2, 4).unwrap().as_chinese(), "甲辰");
 assert_eq!(month(2024, 2, 4).unwrap().as_chinese(), "丙寅");
 assert_eq!(month(2024, 2, 3).unwrap().as_chinese(), "乙丑");
 assert_eq!(day(2024, 2, 10).unwrap().as_chinese(), "甲辰");
+assert_eq!(hour(2024, 2, 10, 0).unwrap().as_chinese(), "甲子");
+assert_eq!(hour(2024, 2, 10, 23).unwrap().as_chinese(), "丙子");
 assert_eq!(time_moment(23, 0).as_chinese(), "子时一刻");
 ```
 
