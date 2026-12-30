@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::map::bit_map::{BitMap, BitMapError};
+    use std::time::Instant;
 
     /// 验证位图错误实现标准错误 trait，并可读地描述失败原因。
     #[test]
@@ -447,5 +448,104 @@ mod tests {
         assert!(!bm.is_all_clear());
         bm.clear(0).unwrap();
         assert!(bm.is_all_clear());
+    }
+
+    /// 性能测试，命令行
+    /// ```sh
+    ///  # cargo test -p aurora-toolkit-core --release --lib test_performance -- --nocapture
+    ///  cargo test -p aurora-toolkit-core --release --lib map::bit_map_test::tests::test_performance -- --exact --nocapture
+    /// ```
+    ///  * --release：使用 release 优化，效果等同于之前的 cargo run --release
+    ///  * --lib：只编译库的单元测试，避免编译其他测试目标。
+    ///  * test_performance：按测试名过滤，只运行这个测试。
+    ///  * --exact: 精确匹配测试名
+    ///  * -- --nocapture：让测试过程中 println! 打印的内容直接显示出来；否则测试框架会捕获输出。
+    #[test]
+    fn test_performance() {
+        fn calc_num_prime(map: &mut BitMap, calc_num: usize) {
+            let mut prime = 1usize;
+
+            loop {
+                match map.next_set_bit(prime).unwrap() {
+                    None => break,
+                    Some(next_prime) => prime = next_prime + 1,
+                }
+
+                // println!("{} {} {}", calc_num, prime, prime * calc_num);
+                match map.clear(prime * calc_num - 1) {
+                    Ok(_) => (),
+                    Err(_) => break,
+                }
+
+                if calc_num <= prime {
+                    break;
+                }
+            }
+        }
+
+        fn calc_num_composite(map: &mut BitMap, calc_num: usize) {
+            let mut prime = 1usize;
+
+            loop {
+                match map.next_set_bit(prime).unwrap() {
+                    None => break,
+                    Some(next_prime) => prime = next_prime + 1,
+                }
+
+                // println!("{} {} {}", calc_num, prime, prime * calc_num);
+                match map.clear(prime * calc_num - 1) {
+                    Ok(_) => (),
+                    Err(_) => break,
+                }
+
+                // calc_num 是prime整倍数 等同于 if calc_num % prime == 0
+                if calc_num.is_multiple_of(prime) {
+                    break;
+                }
+            }
+        }
+
+        fn calc_prime_run(bit_map: &mut BitMap, number: usize) -> Result<(), BitMapError> {
+            // 只用计算到一半即可，一半以上 即便乘以最小的质数2 也会超出
+            let half = number / 2 + 1;
+            for i in 2..=half {
+                if bit_map.get(i - 1)? {
+                    calc_num_prime(bit_map, i);
+                } else {
+                    calc_num_composite(bit_map, i);
+                }
+            }
+
+            Ok(())
+        }
+
+        fn calc_prime(number: usize, print_last: usize) -> Result<(), BitMapError> {
+            let mut bit_map = BitMap::try_new(number)?;
+            bit_map.set_all();
+            bit_map.clear(0)?;
+
+            let t0 = Instant::now();
+
+            calc_prime_run(&mut bit_map, number)?;
+
+            let period = t0.elapsed().as_millis();
+
+            println!("Prime number: {}", bit_map.cardinality());
+            println!("Times: {} ms", period);
+
+            let mut index = number;
+            for _ in 0..print_last {
+                match bit_map.previous_set_bit(index) {
+                    Err(_) => break,
+                    Ok(Option::None) => break,
+                    Ok(Option::Some(previous_number)) => {
+                        println!("Prime number: {}", previous_number + 1);
+                        index = previous_number;
+                    }
+                }
+            }
+            Ok(())
+        }
+        let _ = calc_prime(100_000_000, 10);
     }
 }

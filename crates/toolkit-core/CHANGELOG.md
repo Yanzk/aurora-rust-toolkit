@@ -6,6 +6,8 @@
 
 ## [未发布]
 
+## [0.2.2] - 2026-12-30
+
 ### 新增
 
 - `calendar::ganzhi::hour(year: i32, month: u8, day: u8, hour: u8) -> CalendarResult<GanZhi>`：
@@ -23,6 +25,7 @@
 
 - **破坏性变更**：`BitMapError::OutOfBounds` 的载荷由描述字符串改为越界索引 `usize`，
   避免热路径构造错误时分配字符串；`Display` 输出同步包含越界索引。
+- `map::bit_map_test` 增加压力测试方法 `test_performance` 用于压力测试
 
 ### 性能
 
@@ -274,6 +277,7 @@ assert!(mime.ends_with("\r\n"));
 - 本版所有新运算在非法输入、年份 0 或超出可表示范围时返回 `None`。
 
 [未发布]: https://github.com/Yanzk/aurora-rust-toolkit/compare/v0.2.1...HEAD
+[0.2.2]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.2.0
 [0.1.9]: https://github.com/Yanzk/aurora-rust-toolkit/releases/tag/v0.1.9

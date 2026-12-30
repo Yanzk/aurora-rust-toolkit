@@ -53,8 +53,8 @@ cargo package -p aurora-toolkit-core --list
 在预发布检查全部通过的提交上打 tag 并推送：
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
 当前只有 `aurora-toolkit-core` 发布，沿用 `v<version>` 形式。未来如果有多个 crate
